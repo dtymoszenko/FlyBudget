@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PlaidEnvironments } from 'plaid';
+import { PlaidEnvironments } from 'plaid/legacy';
 import {
   mapPlaidAccountType,
   plaidAmountToCents,
