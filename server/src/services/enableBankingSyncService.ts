@@ -29,6 +29,7 @@ import {
   emptySkipped,
   ENABLE_BANKING_ID_PREFIX,
   mapTransactions,
+  realCurrency,
   matchExistingImports,
   matchReturningAccounts,
   pickBalance,
@@ -104,7 +105,7 @@ function discovered(connectionId: string): DiscoveredAccount[] {
       mappingId: m.id,
       name: m.name,
       iban: m.iban,
-      currency: m.currency,
+      currency: realCurrency(m.currency),
       suggestedType: suggestAccountType(m.cashAccountType),
       suggestedAccountId: (m.iban && byIban.get(m.iban)) || null,
       accountId: m.accountId,
@@ -129,7 +130,7 @@ function newMapping(connectionId: string, acct: SessionAccount, now: string) {
     identificationHash: acct.identification_hash ?? null,
     iban: normalizeIban(acct.account_id?.iban),
     name: accountName(acct),
-    currency: acct.currency?.toUpperCase() ?? null,
+    currency: realCurrency(acct.currency),
     cashAccountType: acct.cash_account_type ?? null,
     accountId: null,
     isEnabled: 1,
@@ -192,7 +193,7 @@ export function reconnectConnection(
       identificationHash: acct.identification_hash ?? null,
       iban: normalizeIban(acct.account_id?.iban),
       name: accountName(acct),
-      currency: acct.currency?.toUpperCase() ?? null,
+      currency: realCurrency(acct.currency),
     })),
   );
   const now = new Date().toISOString();
@@ -292,10 +293,20 @@ function syncMapping(
   ruleOpts: Parameters<typeof insertNewTransaction>[1],
   result: EnableBankingSyncResult,
 ) {
-  const { transactions: mapped, skipped } = mapTransactions(raw, {
+  const {
+    transactions: mapped,
+    skipped,
+    skipReasons,
+  } = mapTransactions(raw, {
     mappingId: mapping.id,
     currency: mapping.currency,
   });
+  if (Object.keys(skipReasons).length) {
+    console.warn(
+      `Enable Banking: ${raw.length} records from mapping ${mapping.id}, left out:`,
+      JSON.stringify(skipReasons),
+    );
+  }
   result.skipped.noDate += skipped.noDate;
   result.skipped.badAmount += skipped.badAmount;
   result.skipped.otherCurrency += skipped.otherCurrency;

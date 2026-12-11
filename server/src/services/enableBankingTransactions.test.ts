@@ -11,6 +11,7 @@ import {
   MAX_CONSENT_DAYS,
   parseState,
   pickBalance,
+  realCurrency,
   remittanceLines,
   signedCents,
   suggestAccountType,
@@ -377,6 +378,14 @@ describe('matchReturningAccounts', () => {
     expect(Object.fromEntries(pairs)).toEqual({ u1: 'a', u2: 'b', c: 'c' });
   });
 
+  it('finds by name an account saved with the currency XXX, which is now unknown', () => {
+    const pairs = matchReturningAccounts(
+      [known('a', { currency: 'XXX' }), known('b', { currency: 'XXX' })],
+      [back('b', { currency: null }), back('a', { currency: null })],
+    );
+    expect(Object.fromEntries(pairs)).toEqual({ a: 'a', b: 'b' });
+  });
+
   it('pairs the one missing account with the one new account when the bank changed its ids', () => {
     const pairs = matchReturningAccounts(
       [known('a', { identificationHash: 'h1' }), known('b', { identificationHash: 'old' })],
@@ -455,5 +464,109 @@ describe('suggestAccountType', () => {
     expect(suggestAccountType('SVGS')).toBe('savings');
     expect(suggestAccountType('CARD')).toBe('credit');
     expect(suggestAccountType(null)).toBe('checking');
+  });
+});
+
+describe('currency "XXX" (Boursorama sends it for every account)', () => {
+  /** A code written with any casing and surrounding whitespace */
+  const spelled = (code: string) =>
+    fc
+      .tuple(
+        fc.array(fc.boolean(), { minLength: code.length, maxLength: code.length }),
+        fc.stringMatching(/^[ \t]{0,3}$/),
+        fc.stringMatching(/^[ \t]{0,3}$/),
+      )
+      .map(
+        ([flips, before, after]) =>
+          before +
+          [...code].map((c, n) => (flips[n] ? c.toLowerCase() : c.toUpperCase())).join('') +
+          after,
+      );
+
+  it('is no currency, however it is written', () => {
+    fc.assert(
+      fc.property(spelled('XXX'), (written) => {
+        expect(realCurrency(written)).toBeNull();
+      }),
+    );
+    expect(realCurrency(null)).toBeNull();
+    expect(realCurrency('')).toBeNull();
+  });
+
+  it('leaves a real code as upper case, without its whitespace', () => {
+    fc.assert(
+      fc.property(
+        fc
+          .constantFrom('EUR', 'USD', 'JPY', 'GBP', 'CHF')
+          .chain((code) => spelled(code).map((written) => [code, written] as const)),
+        ([code, written]) => {
+          expect(realCurrency(written)).toBe(code);
+        },
+      ),
+    );
+  });
+
+  it('does not make any transaction look like another currency', () => {
+    fc.assert(
+      fc.property(
+        spelled('XXX'),
+        fc.array(fc.integer({ min: 1, max: 1_000_000_000 }), { minLength: 1, maxLength: 20 }),
+        (account, cents) => {
+          const raw = cents.map((c, n) => ({
+            entry_reference: `r${n}`,
+            booking_date: '2026-02-03',
+            transaction_amount: { amount: (c / 100).toFixed(2), currency: 'EUR' },
+          }));
+          const { transactions, skipped, skipReasons } = mapTransactions(raw, {
+            mappingId: 'm',
+            currency: account,
+          });
+          expect(transactions.map((t) => t.amount)).toEqual(cents);
+          expect(skipped.otherCurrency).toBe(0);
+          expect(skipReasons).toEqual({});
+        },
+      ),
+    );
+  });
+
+  it('keeps the balance of an account whose currency is XXX', () => {
+    fc.assert(
+      fc.property(spelled('XXX'), fc.integer({ min: 1, max: 1_000_000_000 }), (account, cents) => {
+        const balances = [
+          {
+            balance_amount: { amount: (cents / 100).toFixed(2), currency: 'EUR' },
+            balance_type: 'CLBD',
+          },
+        ];
+        expect(pickBalance(balances, account)).toBe(cents);
+      }),
+    );
+  });
+
+  it('counts every record in another currency, with the reason and no values', () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1, max: 20 }),
+        fc.integer({ min: 0, max: 20 }),
+        (foreign, matching) => {
+          const record = (currency: string, n: number) => ({
+            entry_reference: `${currency}${n}`,
+            booking_date: '2026-02-03',
+            transaction_amount: { amount: '4.00', currency },
+          });
+          const raw = [
+            ...Array.from({ length: foreign }, (_, n) => record('USD', n)),
+            ...Array.from({ length: matching }, (_, n) => record('EUR', n)),
+          ];
+          const { transactions, skipped, skipReasons } = mapTransactions(raw, {
+            mappingId: 'm',
+            currency: 'EUR',
+          });
+          expect(skipReasons).toEqual({ 'other currency: USD on a EUR account': foreign });
+          expect(skipped.otherCurrency).toBe(foreign);
+          expect(transactions).toHaveLength(matching);
+        },
+      ),
+    );
   });
 });
