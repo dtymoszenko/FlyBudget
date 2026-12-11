@@ -378,6 +378,14 @@ describe('matchReturningAccounts', () => {
     expect(Object.fromEntries(pairs)).toEqual({ u1: 'a', u2: 'b', c: 'c' });
   });
 
+  it('finds by name an account saved with the currency XXX, which is now unknown', () => {
+    const pairs = matchReturningAccounts(
+      [known('a', { currency: 'XXX' }), known('b', { currency: 'XXX' })],
+      [back('b', { currency: null }), back('a', { currency: null })],
+    );
+    expect(Object.fromEntries(pairs)).toEqual({ a: 'a', b: 'b' });
+  });
+
   it('pairs the one missing account with the one new account when the bank changed its ids', () => {
     const pairs = matchReturningAccounts(
       [known('a', { identificationHash: 'h1' }), known('b', { identificationHash: 'old' })],

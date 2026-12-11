@@ -473,7 +473,8 @@ export function matchReturningAccounts(
   const passes: ((k: KnownAccount, r: ReturningAccount) => boolean)[] = [
     (k, r) => !!r.identificationHash && k.identificationHash === r.identificationHash,
     (k, r) => !!r.iban && k.iban === r.iban,
-    (k, r) => k.name === r.name && k.currency === r.currency,
+    // Mappings saved before XXX was treated as unknown still hold it
+    (k, r) => k.name === r.name && realCurrency(k.currency) === realCurrency(r.currency),
   ];
   for (const same of passes) {
     for (const r of returning) {
@@ -490,7 +491,9 @@ export function matchReturningAccounts(
   if (
     missing.length === 1 &&
     left.length === 1 &&
-    (!missing[0].currency || !left[0].currency || missing[0].currency === left[0].currency)
+    (!realCurrency(missing[0].currency) ||
+      !realCurrency(left[0].currency) ||
+      realCurrency(missing[0].currency) === realCurrency(left[0].currency))
   ) {
     pairs.set(left[0].uid, missing[0].id);
   }
