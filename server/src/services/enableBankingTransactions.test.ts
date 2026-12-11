@@ -11,6 +11,7 @@ import {
   MAX_CONSENT_DAYS,
   parseState,
   pickBalance,
+  realCurrency,
   remittanceLines,
   signedCents,
   suggestAccountType,
@@ -455,5 +456,42 @@ describe('suggestAccountType', () => {
     expect(suggestAccountType('SVGS')).toBe('savings');
     expect(suggestAccountType('CARD')).toBe('credit');
     expect(suggestAccountType(null)).toBe('checking');
+  });
+});
+
+describe('currency "XXX" (Boursorama sends it for every account)', () => {
+  it('is no currency', () => {
+    expect(realCurrency('XXX')).toBeNull();
+    expect(realCurrency(' xxx ')).toBeNull();
+    expect(realCurrency(null)).toBeNull();
+    expect(realCurrency('eur')).toBe('EUR');
+  });
+
+  it('does not make every transaction look like another currency', () => {
+    const raw = [
+      { booking_date: '2026-02-03', transaction_amount: { amount: '4.00', currency: 'EUR' } },
+    ];
+    const { transactions, skipped, skipReasons } = mapTransactions(raw, {
+      mappingId: 'm',
+      currency: 'XXX',
+    });
+    expect(transactions).toHaveLength(1);
+    expect(skipped.otherCurrency).toBe(0);
+    expect(skipReasons).toEqual({});
+  });
+
+  it('keeps balances of an account whose currency is XXX', () => {
+    const balances = [
+      { balance_amount: { amount: '12.34', currency: 'EUR' }, balance_type: 'CLBD' },
+    ];
+    expect(pickBalance(balances, 'XXX')).toBe(1234);
+  });
+
+  it('says why a record was left out, without its values', () => {
+    const { skipReasons } = mapTransactions(
+      [{ booking_date: '2026-02-03', transaction_amount: { amount: '4.00', currency: 'USD' } }],
+      { mappingId: 'm', currency: 'EUR' },
+    );
+    expect(skipReasons).toEqual({ 'other currency: USD on a EUR account': 1 });
   });
 });

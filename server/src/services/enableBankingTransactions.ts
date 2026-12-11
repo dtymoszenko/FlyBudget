@@ -71,6 +71,16 @@ export interface SkippedCounts {
   otherCurrency: number;
 }
 
+/**
+ * A bank account's currency, or null when the bank didn't really give one. ISO 4217 "XXX"
+ * means "no currency": Boursorama sends it for every account (its transactions are in EUR),
+ * and comparing against it would drop every transaction as being in another currency.
+ */
+export function realCurrency(code: string | null | undefined): string | null {
+  const upper = code?.trim().toUpperCase();
+  return upper && upper !== 'XXX' ? upper : null;
+}
+
 export const emptySkipped = (): SkippedCounts => ({ noDate: 0, badAmount: 0, otherCurrency: 0 });
 
 export const ENABLE_BANKING_ID_PREFIX = 'eb:';
@@ -161,18 +171,30 @@ const clip = (value: string, max: number) => value.slice(0, max);
 export function mapTransactions(
   raw: readonly unknown[],
   opts: { mappingId: string; currency?: string | null },
-): { transactions: MappedTransaction[]; skipped: SkippedCounts } {
+): {
+  transactions: MappedTransaction[];
+  skipped: SkippedCounts;
+  /** Why records were left out, with counts. Field names and the kind of problem only, never values */
+  skipReasons: Record<string, number>;
+} {
   const skipped = emptySkipped();
+  const skipReasons: Record<string, number> = {};
+  const why = (reason: string) => {
+    skipReasons[reason] = (skipReasons[reason] ?? 0) + 1;
+  };
   const transactions: MappedTransaction[] = [];
   const seen = new Map<string, number>();
   /** Records already mapped, by their bank reference and content */
   const repeats = new Set<string>();
-  const accountCurrency = opts.currency?.toUpperCase() || null;
+  const accountCurrency = realCurrency(opts.currency);
   const minor = minorUnits(accountCurrency);
 
   for (const item of raw) {
     const parsed = ebTransactionSchema.safeParse(item);
     if (!parsed.success) {
+      why(
+        `schema: ${[...new Set(parsed.error.issues.map((i) => `${i.path.join('.') || '(record)'} (${i.code})`))].join(', ')}`,
+      );
       skipped.badAmount++;
       continue;
     }
@@ -182,16 +204,21 @@ export function mapTransactions(
 
     const date = transactionDate(tx);
     if (!date) {
+      why(
+        `no date: booking_date=${typeof tx.booking_date} value_date=${typeof tx.value_date} transaction_date=${typeof tx.transaction_date}`,
+      );
       skipped.noDate++;
       continue;
     }
     const amount = signedCents(tx.transaction_amount.amount, tx.credit_debit_indicator, minor);
     if (amount === null || amount === 0) {
+      why(amount === 0 ? 'amount is zero' : 'amount not a plain decimal');
       skipped.badAmount++;
       continue;
     }
     const currency = tx.transaction_amount.currency?.toUpperCase() || null;
     if (accountCurrency && currency && currency !== accountCurrency) {
+      why(`other currency: ${currency} on a ${accountCurrency} account`);
       skipped.otherCurrency++;
       continue;
     }
@@ -235,7 +262,7 @@ export function mapTransactions(
       ref,
     });
   }
-  return { transactions, skipped };
+  return { transactions, skipped, skipReasons };
 }
 
 // Booked balances first: only booked transactions are imported, so the starting balance
@@ -259,7 +286,7 @@ const balanceSchema = z
  * gave none that's readable. Balances in another currency than the account's are ignored.
  */
 export function pickBalance(raw: readonly unknown[], currency?: string | null): number | null {
-  const own = currency?.toUpperCase() || null;
+  const own = realCurrency(currency);
   const balances = raw
     .map((b) => balanceSchema.safeParse(b))
     .flatMap((r) => (r.success ? [r.data] : []))

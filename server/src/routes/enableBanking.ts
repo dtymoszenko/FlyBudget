@@ -44,7 +44,7 @@ import {
   syncEnableBankingConnection,
   type ConnectionResult,
 } from '../services/enableBankingSyncService.js';
-import { consentValidUntil } from '../services/enableBankingTransactions.js';
+import { consentValidUntil, realCurrency } from '../services/enableBankingTransactions.js';
 
 export const enableBankingRouter = Router();
 
@@ -372,7 +372,7 @@ enableBankingRouter.post('/connections/:id/map-accounts', (req, res) => {
             id: accountId,
             name: m.accountName || mapping.name,
             type,
-            currency: currencyToStore(bankCurrency(mapping.currency)),
+            currency: currencyToStore(bankCurrency(realCurrency(mapping.currency))),
             startingBalance: 0,
             isOffBudget: m.isOffBudget ?? defaultOffBudget(type),
             sortOrder: 0,
@@ -491,7 +491,7 @@ enableBankingRouter.get('/connections', (_req, res) => {
           mappingId: m.id,
           name: m.name,
           iban: m.iban,
-          currency: m.currency,
+          currency: realCurrency(m.currency),
           accountId: m.accountId,
           accountName: m.accountId ? (accountNames.get(m.accountId) ?? null) : null,
           isEnabled: m.isEnabled,
