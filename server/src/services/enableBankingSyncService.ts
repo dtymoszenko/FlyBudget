@@ -303,7 +303,7 @@ function syncMapping(
   });
   if (Object.keys(skipReasons).length) {
     console.warn(
-      `Enable Banking: ${raw.length} records from ${mapping.name}, left out:`,
+      `Enable Banking: ${raw.length} records from mapping ${mapping.id}, left out:`,
       JSON.stringify(skipReasons),
     );
   }
