@@ -221,3 +221,71 @@ export function useImportConfirm() {
     },
   });
 }
+
+const plural = (n: number) => `${n} ${n === 1 ? 'transaction' : 'transactions'}`;
+
+/**
+ * Gives many transactions one category in one request. One undo entry puts each one's previous
+ * category back; the list refreshes once.
+ */
+export function useBatchSetCategory() {
+  const qc = useQueryClient();
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['transactions'] });
+    qc.invalidateQueries({ queryKey: ['accounts'] });
+  };
+  return useMutation({
+    mutationFn: ({ ids, categoryId }: { ids: string[]; categoryId: string | null }) =>
+      txApi.batchSetCategory(ids.map((id) => ({ id, categoryId }))),
+    onSuccess: (result, { categoryId }) => {
+      refresh();
+      if (!result.updated.length) return;
+      const items = result.updated.map((id) => ({ id, categoryId }));
+      useUndoStore.getState().push({
+        description: `Change the category of ${plural(result.updated.length)}`,
+        undo: async () => {
+          await txApi.batchSetCategory(result.before);
+          refresh();
+        },
+        redo: async () => {
+          await txApi.batchSetCategory(items);
+          refresh();
+        },
+      });
+    },
+  });
+}
+
+/**
+ * Deletes many transactions in one request. One undo entry brings them all back with their
+ * ids, split parts, transfer links and paid schedule occurrences; the list refreshes once.
+ */
+export function useBatchDelete() {
+  const qc = useQueryClient();
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ['transactions'] });
+    qc.invalidateQueries({ queryKey: ['accounts'] });
+    qc.invalidateQueries({ queryKey: ['schedules'] });
+  };
+  return useMutation({
+    mutationFn: (ids: string[]) => txApi.batchDelete(ids),
+    onSuccess: (result) => {
+      refresh();
+      if (!result.deleted.length) return;
+      // Redo deletes the same ids again (undo gave them back), with a fresh snapshot
+      let snapshot = result.snapshot;
+      const ids = result.deleted;
+      useUndoStore.getState().push({
+        description: `Delete ${plural(ids.length)}`,
+        undo: async () => {
+          await txApi.batchRestore(snapshot);
+          refresh();
+        },
+        redo: async () => {
+          snapshot = (await txApi.batchDelete(ids)).snapshot;
+          refresh();
+        },
+      });
+    },
+  });
+}

@@ -72,6 +72,27 @@ it to pick another. The category picker can also create a new category on the sp
 Reconciled transactions are locked: the panel says so, and the date, category, payee and notes
 can't be changed.
 
+## Changing many at once
+
+Tick the box at the start of rows to act on them together (on a computer; phones edit one at a
+time). **Shift**-click a second box to tick every row in between, or untick them all if that box
+was ticked, like in Gmail. The box above the list ticks every row shown, or clears the selection.
+
+**Group actions** then offers:
+
+- **Edit category** gives every ticked transaction the category you pick (or makes them
+  uncategorized). Split transactions and transfers are skipped, since splits are categorized
+  through their parts and transfers have none; the message after it says how many were
+  skipped and why. Reconciled transactions are skipped too.
+- **Delete** removes them all, after asking, the same way as deleting each one.
+- **Clear selection** unticks everything.
+
+Only rows you can see are ever changed: changing the search, the filters or the period unticks
+rows that are no longer shown. Each group action is one step for **Undo** (in the message after
+it, or with Ctrl+Z / ⌘Z); undoing a delete brings the transactions back exactly, with their
+splits, transfer links and recurring payments. Group actions need the connection to FlyBudget,
+so they wait while it's down.
+
 ## Splits
 
 One purchase can cover several categories, like a warehouse-store trip that's part groceries and

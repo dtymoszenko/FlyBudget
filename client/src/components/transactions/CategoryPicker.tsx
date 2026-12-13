@@ -12,6 +12,8 @@ interface Props {
   position?: 'below' | 'above';
   /** Accounts offered as "Transfer: name" at the bottom (picked as `transfer:<accountId>`) */
   transferAccounts?: { id: string; name: string }[];
+  /** Drawn in place (in a dialog) instead of as a popover */
+  inline?: boolean;
 }
 
 export function CategoryPicker({
@@ -21,6 +23,7 @@ export function CategoryPicker({
   onClose,
   position = 'below',
   transferAccounts = [],
+  inline = false,
 }: Props) {
   const [query, setQuery] = useState('');
   const [showCreate, setShowCreate] = useState(false);
@@ -85,7 +88,11 @@ export function CategoryPicker({
   return (
     <div
       ref={containerRef}
-      className={`absolute left-0 z-50 w-64 bg-surface border border-border rounded-lg shadow-lg animate-menu-in ${position === 'above' ? 'bottom-full mb-1 origin-bottom-left' : 'top-full mt-1 origin-top-left'}`}
+      className={
+        inline
+          ? 'w-full bg-surface border border-border rounded-lg'
+          : `absolute left-0 z-50 w-64 bg-surface border border-border rounded-lg shadow-lg animate-menu-in ${position === 'above' ? 'bottom-full mb-1 origin-bottom-left' : 'top-full mt-1 origin-top-left'}`
+      }
       onClick={(e) => e.stopPropagation()}
     >
       <div className="p-2 border-b border-border-light">

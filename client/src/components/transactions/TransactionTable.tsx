@@ -1,7 +1,16 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Plus, Receipt, SearchX, Upload, Link2, ChevronDown, CheckSquare } from 'lucide-react';
-import { useTransactions, useUpdateTransaction, useDeleteTransaction } from '../../hooks/useTransactions';
+import { Plus, Receipt, SearchX, Upload, Link2, ChevronDown } from 'lucide-react';
+import { useTransactions, useBatchDelete, useBatchSetCategory } from '../../hooks/useTransactions';
+import { useCanSave } from '../../hooks/useConnection';
+import { useUndoStore } from '../../store/undoStore';
+import {
+  batchSummary,
+  clickSelection,
+  countTransactions,
+  keepShown,
+  selectAllState,
+} from '../../utils/selection';
 import { useCategories } from '../../hooks/useCategories';
 import { usePayees } from '../../hooks/usePayees';
 import { useAccounts } from '../../hooks/useAccounts';
@@ -68,105 +77,24 @@ export function TransactionTable({
     datePreset:
       categoryId || categoryIds?.length || categoryGroupId ? 'all' : DEFAULT_FILTERS.datePreset,
   }));
-  const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
-  const [lastCheckedId, setLastCheckedId] = useState<string | null>(null);
+  const [showAdd, setShowAdd] = useState(false);
+  const [detailId, setDetailId] = useState<string | null>(null);
+  const [showImport, setShowImport] = useState(false);
+  // Ticked rows for group actions, and the row the next shift-click ranges from
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set<string>());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
   const [showEditCategoryModal, setShowEditCategoryModal] = useState(false);
   const [showDeleteModal, setShowDeleteModal] = useState(false);
-  const [actionMessage, setActionMessage] = useState<string | null>(null);
+  const [actionResult, setActionResult] = useState<{
+    message: string;
+    tone: 'done' | 'error';
+    canUndo: boolean;
+  } | null>(null);
 
-  const updateTx = useUpdateTransaction();
-  const deleteTx = useDeleteTransaction();
-
-  // Handle multi-selection with click & shift+click
-  function handleCheckboxClick(txId: string, e: React.MouseEvent) {
-    e.stopPropagation();
-    const isChecked = selectedIds.has(txId);
-    const newSet = new Set(selectedIds);
-
-    if (e.shiftKey && lastCheckedId) {
-      // Find all transaction IDs in current order
-      const allTxIds: string[] = [];
-      for (const group of groupedByDate) {
-        for (const t of group.txs) {
-          allTxIds.push(t.id);
-        }
-      }
-
-      const lastIdx = allTxIds.indexOf(lastCheckedId);
-      const currentIdx = allTxIds.indexOf(txId);
-
-      if (lastIdx !== -1 && currentIdx !== -1) {
-        const start = Math.min(lastIdx, currentIdx);
-        const end = Math.max(lastIdx, currentIdx);
-        for (let i = start; i <= end; i++) {
-          newSet.add(allTxIds[i]);
-        }
-      } else {
-        if (isChecked) newSet.delete(txId);
-        else newSet.add(txId);
-      }
-    } else {
-      if (isChecked) {
-        newSet.delete(txId);
-      } else {
-        newSet.add(txId);
-        setLastCheckedId(txId);
-      }
-    }
-
-    setSelectedIds(newSet);
-  }
-
-  const groupActionItems: RowMenuItem[] = [
-    {
-      label: 'Edit category',
-      onClick: () => setShowEditCategoryModal(true),
-    },
-    {
-      label: 'Delete',
-      danger: true,
-      onClick: () => setShowDeleteModal(true),
-    },
-  ];
-
-  async function handleBatchEditCategory(categoryId: string) {
-    const ids = Array.from(selectedIds);
-    let count = 0;
-    let categoryName = 'Selected Category';
-    for (const g of groups as CategoryGroup[]) {
-      for (const c of g.categories) {
-        if (c.id === categoryId) categoryName = c.name;
-      }
-    }
-
-    for (const id of ids) {
-      try {
-        await updateTx.mutateAsync({ id, data: { categoryId } });
-        count++;
-      } catch {
-        // continue
-      }
-    }
-    setSelectedIds(new Set());
-    setActionMessage(`${count} transactions moved to category '${categoryName}'`);
-    setTimeout(() => setActionMessage(null), 5000);
-  }
-
-  async function handleBatchDelete() {
-    const ids = Array.from(selectedIds);
-    let count = 0;
-    for (const id of ids) {
-      try {
-        await deleteTx.mutateAsync(id);
-        count++;
-      } catch {
-        // continue
-      }
-    }
-    setSelectedIds(new Set());
-    setActionMessage(`Deleted ${count} transactions`);
-    setTimeout(() => setActionMessage(null), 5000);
-  }
+  const batchSetCategory = useBatchSetCategory();
+  const batchDelete = useBatchDelete();
+  const canSave = useCanSave();
+  const undo = useUndoStore((st) => st.undo);
 
   const showAccountCol = !accountId;
 
@@ -326,6 +254,99 @@ export function TransactionTable({
   }, [groupedByDate, shownRows]);
   const hiddenRows = transactions.length - visibleGroups.reduce((sum, g) => sum + g.txs.length, 0);
 
+  // Group actions work on the rows drawn on screen (not on phones): a row that a filter, the
+  // search or "Show more" hides is unselected at once, so it's never changed unseen
+  const shownIds = useMemo(
+    () => (isPhone ? [] : visibleGroups.flatMap((g) => g.txs.map((t) => t.id))),
+    [visibleGroups, isPhone],
+  );
+  const shownSet = useMemo(() => new Set(shownIds), [shownIds]);
+  // While another search or period loads, the list is empty for a moment: that hides nothing
+  const selection = isLoading ? selectedIds : keepShown(selectedIds, shownSet);
+  useEffect(() => {
+    if (isLoading) return;
+    // Forget hidden rows too, so they don't come back ticked when shown again
+    setSelectedIds((prev) => keepShown(prev, shownSet));
+    setAnchorId((prev) => (prev && shownSet.has(prev) ? prev : null));
+  }, [shownSet, isLoading]);
+  const allState = selectAllState(selection, shownIds);
+  const busy = batchSetCategory.isPending || batchDelete.isPending;
+
+  function handleCheck(txId: string, shift: boolean) {
+    setSelectedIds(clickSelection(selection, shownIds, anchorId, txId, shift));
+    setAnchorId(txId);
+  }
+  function toggleAll() {
+    setSelectedIds(allState === 'all' ? new Set<string>() : new Set(shownIds));
+    setAnchorId(null);
+  }
+  function clearSelection() {
+    setSelectedIds(new Set<string>());
+    setAnchorId(null);
+  }
+
+  // The result of the last group action, until the next one or 8 seconds
+  useEffect(() => {
+    if (!actionResult) return;
+    const t = setTimeout(() => setActionResult(null), 8000);
+    return () => clearTimeout(t);
+  }, [actionResult]);
+
+  /** Runs on the rows ticked when it starts; rows ticked meanwhile stay ticked */
+  async function runBatch(
+    action: (ids: string[]) => Promise<{ message: string; canUndo: boolean }>,
+  ) {
+    const ids = [...selection];
+    setActionResult(null);
+    try {
+      const { message, canUndo } = await action(ids);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+      setActionResult({ message, tone: 'done', canUndo });
+    } catch (e) {
+      setActionResult({
+        message: `Nothing was changed: ${e instanceof Error ? e.message : 'the request failed'}`,
+        tone: 'error',
+        canUndo: false,
+      });
+    }
+  }
+
+  const handleBatchEditCategory = (categoryId: string | null) =>
+    runBatch(async (ids) => {
+      const result = await batchSetCategory.mutateAsync({ ids, categoryId });
+      const n = result.updated.length;
+      const done = categoryId
+        ? `${countTransactions(n)} moved to ${categoryMap.get(categoryId)?.name ?? 'the category'}`
+        : `${countTransactions(n)} uncategorized`;
+      return {
+        message: batchSummary(done, result.skipped),
+        canUndo: n > 0,
+      };
+    });
+
+  const handleBatchDelete = () =>
+    runBatch(async (ids) => {
+      const result = await batchDelete.mutateAsync(ids);
+      return {
+        message: batchSummary(
+          `Deleted ${countTransactions(result.deleted.length)}`,
+          result.skipped,
+        ),
+        canUndo: result.deleted.length > 0,
+      };
+    });
+
+  const groupActionItems: RowMenuItem[] = [
+    { label: 'Edit category', onClick: () => setShowEditCategoryModal(true) },
+    { label: 'Clear selection', onClick: clearSelection, divider: true },
+    { label: 'Delete', danger: true, onClick: () => setShowDeleteModal(true) },
+  ];
+  const groupActionsDisabled = selection.size === 0 || busy || !canSave || isLoading;
+
   function handleCreate(data: CreateTransactionData) {
     if (data.categoryId?.startsWith('transfer:') && accountId) {
       const otherId = data.categoryId.slice('transfer:'.length);
@@ -362,26 +383,65 @@ export function TransactionTable({
         externalRange={from && to ? `${formatDay(from)} – ${formatDay(to)}` : undefined}
       />
       <div className="px-4 py-2 border-b border-border-light bg-surface flex flex-wrap gap-2 justify-between items-center">
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-text-tertiary">{transactions.length} transactions</span>
-          {actionMessage && (
-            <span className="text-xs font-medium text-brand-700 bg-brand-50 px-2.5 py-1 rounded-md border border-brand-200">
-              {actionMessage}
-            </span>
+        <div className="flex items-center gap-3 min-w-0">
+          {!isPhone && shownIds.length > 0 && (
+            <SelectAllCheckbox
+              state={allState}
+              count={shownIds.length}
+              disabled={busy}
+              onToggle={toggleAll}
+            />
           )}
+          <span className="text-xs text-text-tertiary">
+            {transactions.length} transactions
+            {selection.size > 0 && ` · ${selection.size} selected`}
+          </span>
+          {busy && <span className="text-xs text-text-tertiary">Working…</span>}
+          <div role="status" aria-live="polite" className="contents">
+            {actionResult && (
+              <span
+                className={`flex items-center gap-2 text-xs font-medium px-2.5 py-1 rounded-md border ${
+                  actionResult.tone === 'error'
+                    ? 'text-negative bg-negative-subtle border-negative/30'
+                    : 'text-brand-700 bg-brand-50 border-brand-200'
+                }`}
+              >
+                {actionResult.message}
+                {actionResult.canUndo && (
+                  <button
+                    className="underline cursor-pointer hover:text-brand-800"
+                    onClick={() => {
+                      setActionResult(null);
+                      void undo();
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
+              </span>
+            )}
+          </div>
         </div>
         <div className="flex items-center gap-2">
-          <div className={selectedIds.size === 0 ? 'opacity-50 pointer-events-none' : ''}>
+          {!isPhone && (
             <RowMenu
-              label="Group actions"
+              label={`Group actions (${selection.size} selected)`}
               items={groupActionItems}
+              disabled={groupActionsDisabled}
+              title={
+                !canSave
+                  ? 'Group actions are paused until FlyBudget reconnects'
+                  : selection.size === 0
+                    ? 'Tick transactions to act on them together'
+                    : undefined
+              }
               trigger={
                 <span className="flex items-center gap-1.5 text-sm">
-                  Group actions ({selectedIds.size}) <ChevronDown size={14} />
+                  Group actions ({selection.size}) <ChevronDown size={14} />
                 </span>
               }
             />
-          </div>
+          )}
           {accountId && (
             <>
               <Button variant="secondary" size="sm" onClick={() => setShowImport(true)}>
@@ -553,8 +613,9 @@ export function TransactionTable({
                         }
                         showAccountCol={showAccountCol}
                         isSelected={detailId === tx.id}
-                        isChecked={selectedIds.has(tx.id)}
-                        onCheck={(e) => handleCheckboxClick(tx.id, e)}
+                        isChecked={selection.has(tx.id)}
+                        onCheck={(shift) => handleCheck(tx.id, shift)}
+                        checkDisabled={busy}
                         onOpenDetail={setDetailId}
                         onFilterCategory={(catId) =>
                           setFilters((f) => ({ ...f, categoryId: catId, datePreset: 'all' }))
@@ -633,7 +694,7 @@ export function TransactionTable({
 
       <EditCategoryModal
         isOpen={showEditCategoryModal}
-        count={selectedIds.size}
+        count={selection.size}
         groups={groups as CategoryGroup[]}
         onClose={() => setShowEditCategoryModal(false)}
         onConfirm={handleBatchEditCategory}
@@ -641,7 +702,7 @@ export function TransactionTable({
 
       <DeleteTransactionsModal
         isOpen={showDeleteModal}
-        count={selectedIds.size}
+        count={selection.size}
         onClose={() => setShowDeleteModal(false)}
         onConfirm={handleBatchDelete}
       />
@@ -678,5 +739,37 @@ export function TransactionTable({
           document.body,
         )}
     </div>
+  );
+}
+
+/** Ticks every row shown, or none; shows a dash when only some are ticked */
+function SelectAllCheckbox({
+  state,
+  count,
+  disabled,
+  onToggle,
+}: {
+  state: 'all' | 'some' | 'none';
+  count: number;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === 'some';
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={state === 'all'}
+      disabled={disabled}
+      onChange={onToggle}
+      aria-label={
+        state === 'all' ? 'Clear selection' : `Select all ${countTransactions(count)} shown`
+      }
+      title={state === 'all' ? 'Clear selection' : 'Select all shown'}
+      className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+    />
   );
 }

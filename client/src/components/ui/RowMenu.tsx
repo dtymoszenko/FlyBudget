@@ -22,12 +22,18 @@ export default function RowMenu({
   items,
   label = 'Actions',
   trigger,
+  disabled = false,
+  title,
 }: {
   items: RowMenuItem[];
   /** The button's accessible name, e.g. "Actions for Rent" when a page has several */
   label?: string;
   /** What the button shows instead of ⋮, drawn as a bordered button */
   trigger?: ReactNode;
+  /** Greys the button out and keeps it from opening (for mouse, keyboard and screen readers) */
+  disabled?: boolean;
+  /** Tooltip, e.g. why it's disabled */
+  title?: string;
 }) {
   const btnRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -57,6 +63,10 @@ export default function RowMenu({
     };
   }, [pos]);
 
+  useEffect(() => {
+    if (disabled) setPos(null);
+  }, [disabled]);
+
   if (!visible.length) return <span className="w-7" />;
 
   function toggle(e: React.MouseEvent) {
@@ -75,6 +85,8 @@ export default function RowMenu({
       <button
         ref={btnRef}
         onClick={toggle}
+        disabled={disabled}
+        title={title}
         aria-label={label}
         aria-haspopup="menu"
         aria-expanded={pos !== null}

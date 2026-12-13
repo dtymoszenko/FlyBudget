@@ -1,15 +1,17 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { CategoryPicker } from './CategoryPicker';
 import type { CategoryGroup } from '../../types';
+import { countTransactions } from '../../utils/selection';
 
 interface EditCategoryModalProps {
   isOpen: boolean;
   count: number;
   groups: CategoryGroup[];
   onClose: () => void;
-  onConfirm: (categoryId: string) => void;
+  /** Applies it; the dialog stays open (and can't be dismissed) until it's done */
+  onConfirm: (categoryId: string | null) => Promise<void>;
 }
 
 export function EditCategoryModal({
@@ -19,45 +21,60 @@ export function EditCategoryModal({
   onClose,
   onConfirm,
 }: EditCategoryModalProps) {
-  const [categoryId, setCategoryId] = useState<string | null>(null);
+  // Null until something is picked; "Uncategorized" is a choice too (id null)
+  const [choice, setChoice] = useState<{ id: string | null } | null>(null);
+  const [busy, setBusy] = useState(false);
 
-  function handleConfirm() {
-    if (!categoryId) return;
-    onConfirm(categoryId);
-    setCategoryId(null);
-    onClose();
+  // A fresh choice every time it opens, however it was closed last time
+  useEffect(() => {
+    if (isOpen) setChoice(null);
+  }, [isOpen]);
+
+  const close = () => {
+    if (!busy) onClose();
+  };
+
+  async function handleConfirm() {
+    if (!choice) return;
+    setBusy(true);
+    try {
+      await onConfirm(choice.id);
+    } finally {
+      setBusy(false);
+      onClose();
+    }
   }
 
   return (
-    <Modal isOpen={isOpen} onClose={onClose} title="Edit Category" size="sm">
+    <Modal isOpen={isOpen} onClose={close} title="Edit Category" size="sm">
       <div className="space-y-4">
         <p className="text-sm text-text-secondary">
-          Apply a new category to <strong>{count}</strong> {count === 1 ? 'transaction' : 'transactions'}:
+          Apply a new category to <strong>{countTransactions(count)}</strong>. Split transactions
+          and transfers are skipped.
         </p>
         <div className="py-2">
-          <label className="block text-xs font-medium text-text-tertiary mb-1">Target Category</label>
-          <div className="border border-border rounded-lg p-2 bg-surface-alt">
-            <CategoryPicker
-              value={categoryId}
-              onChange={(id) => setCategoryId(id)}
-              groups={groups}
-              onClose={() => {}}
-            />
-          </div>
+          <span className="block text-xs font-medium text-text-tertiary mb-1">Category</span>
+          {/* Drawn in place rather than as a popover, so it never closes */}
+          <CategoryPicker
+            inline
+            value={choice?.id ?? null}
+            onChange={(id) => setChoice({ id })}
+            groups={groups}
+            onClose={noop}
+          />
         </div>
       </div>
       <div className="flex justify-end gap-3 mt-6">
-        <Button variant="secondary" onClick={() => { setCategoryId(null); onClose(); }}>
+        <Button variant="secondary" onClick={close} disabled={busy}>
           Cancel
         </Button>
-        <Button
-          variant="primary"
-          disabled={!categoryId}
-          onClick={handleConfirm}
-        >
-          Apply Category
+        <Button variant="primary" disabled={!choice || busy} onClick={handleConfirm}>
+          {busy ? 'Applying…' : 'Apply Category'}
         </Button>
       </div>
     </Modal>
   );
 }
+
+// Stable, so the picker doesn't re-subscribe its listeners on every render
+const noop = () => {};

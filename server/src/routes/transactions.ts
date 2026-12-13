@@ -28,6 +28,12 @@ import {
   refreshMainAmounts,
 } from '../services/mainAmountService.js';
 import { isForeign } from '../utils/currencies.js';
+import {
+  BatchError,
+  deleteMany,
+  restoreDeleted,
+  setCategories,
+} from '../services/batchTransactions.js';
 
 export const transactionsRouter = Router();
 
@@ -552,6 +558,81 @@ transactionsRouter.post('/import/confirm', (req, res) => {
   });
 
   res.json({ imported, skipped: rows.length - imported });
+});
+
+// POST /transactions/batch — group actions on many transactions in one database transaction.
+// Answers per row: what was done, and what was skipped and why (split, transfer, reconciled,
+// not found), so the list can say "3 updated, 2 skipped". A delete answers with a snapshot
+// that `restore` takes back, to undo it with the same ids.
+const MAX_BATCH = 10_000;
+const ids = z.array(id).min(1).max(MAX_BATCH);
+const nullableId = id.nullable();
+const snapshotRow = z.object({
+  id,
+  accountId: id,
+  date: isoDate,
+  amount: cents,
+  payeeId: nullableId,
+  payeeName: z.string().max(500).nullable(),
+  categoryId: nullableId,
+  notes: z.string().max(5_000).nullable(),
+  reconciled: z.literal(0),
+  transferTransactionId: nullableId,
+  isParent: z.union([z.literal(0), z.literal(1)]),
+  parentTransactionId: nullableId,
+  importedId: z.string().max(500).nullable(),
+  importedPayee: z.string().max(500).nullable(),
+  isAdjustment: z.union([z.literal(0), z.literal(1)]),
+  scheduleId: nullableId,
+  mainAmount: cents.nullable(),
+  mainAmountSource: z.string().max(20).nullable(),
+  createdAt: z.string().max(40),
+});
+const snapshotOccurrence = z.object({
+  id,
+  scheduleId: id,
+  scheduledDate: isoDate,
+  expectedDate: isoDate,
+  expectedAmount: cents,
+  status: z.string().max(20),
+  matchedTransactionId: nullableId,
+  matchType: z.string().max(20).nullable(),
+  matchConfidence: z.number().int().nullable(),
+  skippedAt: z.string().max(40).nullable(),
+  paidAt: z.string().max(40).nullable(),
+  createdAt: z.string().max(40),
+});
+const batchSchema = z.discriminatedUnion('action', [
+  z.object({
+    action: z.literal('setCategory'),
+    items: z
+      .array(z.object({ id, categoryId: nullableId }))
+      .min(1)
+      .max(MAX_BATCH),
+  }),
+  z.object({ action: z.literal('delete'), ids }),
+  z.object({
+    action: z.literal('restore'),
+    snapshot: z.object({
+      rows: z.array(snapshotRow).max(MAX_BATCH * 50),
+      partners: z.array(snapshotRow.extend({ reconciled: z.number().int() })).max(MAX_BATCH),
+      occurrences: z.array(snapshotOccurrence).max(MAX_BATCH * 50),
+    }),
+  }),
+]);
+
+transactionsRouter.post('/batch', (req, res) => {
+  const parsed = batchSchema.safeParse(req.body);
+  if (!parsed.success) return res.status(400).json({ error: parsed.error.flatten() });
+  const body = parsed.data;
+  try {
+    if (body.action === 'setCategory') return res.json(setCategories(body.items));
+    if (body.action === 'delete') return res.json(deleteMany(body.ids));
+    return res.json(restoreDeleted(body.snapshot));
+  } catch (e) {
+    if (e instanceof BatchError) return res.status(e.status).json({ error: e.message });
+    throw e;
+  }
 });
 
 // PUT /transactions/:id

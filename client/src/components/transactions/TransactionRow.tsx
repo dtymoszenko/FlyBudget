@@ -26,8 +26,11 @@ interface Props {
   accountLogo?: string | null;
   showAccountCol?: boolean;
   isSelected?: boolean;
+  /** Ticked for group actions; the checkbox shows only when `onCheck` is given */
   isChecked?: boolean;
-  onCheck?: (e: React.MouseEvent) => void;
+  /** Called with whether Shift was held, which ticks or unticks a range */
+  onCheck?: (shift: boolean) => void;
+  checkDisabled?: boolean;
   onOpenDetail: (id: string) => void;
   onFilterCategory?: (catId: string) => void;
   onFilterSearch?: (search: string) => void;
@@ -48,6 +51,7 @@ export function TransactionRow({
   isSelected,
   isChecked,
   onCheck,
+  checkDisabled,
   onOpenDetail,
   onFilterCategory,
   onFilterSearch,
@@ -111,17 +115,20 @@ export function TransactionRow({
         }}
         data-testid="transaction-row"
       >
-        {/* Checkbox */}
-        <div className="flex items-center mr-3 shrink-0" onClick={(e) => e.stopPropagation()}>
-          <input
-            type="checkbox"
-            checked={isChecked}
-            onClick={onCheck}
-            onChange={() => {}}
-            aria-label={`Select transaction on ${tx.date}`}
-            className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
-          />
-        </div>
+        {onCheck && (
+          // Its own click target: ticking a row doesn't open its details
+          <div className="flex items-center mr-3 shrink-0" onClick={(e) => e.stopPropagation()}>
+            <input
+              type="checkbox"
+              checked={!!isChecked}
+              disabled={checkDisabled}
+              // React fires change on the click (or Space), whose event says if Shift was held
+              onChange={(e) => onCheck((e.nativeEvent as MouseEvent).shiftKey === true)}
+              aria-label={`Select ${tx.payeeName || (tx.transferTransactionId ? 'transfer' : 'transaction')}, ${tx.date}, ${formatMoney(tx.amount, currency)}`}
+              className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+            />
+          </div>
+        )}
 
         {/* Payee */}
         <div className="group/payee flex items-center gap-1 flex-[3] max-md:basis-full min-w-0 relative mr-3">

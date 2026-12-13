@@ -96,30 +96,40 @@ export function setSplitParts(
  * Deletes a transaction with everything that hangs off it: a split's parts, the link
  * from a transfer's other side (back to the bank's payee), and a schedule occurrence it paid (back to pending).
  */
+/** What runs a database change: the database itself, or an open transaction */
+export type DbExecutor = Pick<typeof db, 'select' | 'insert' | 'update' | 'delete'>;
+
 export function deleteTransactionRow(row: { id: string; transferTransactionId: string | null }) {
-  db.transaction((tx) => {
-    const ids = [
-      row.id,
-      ...tx
-        .select({ id: transactions.id })
-        .from(transactions)
-        .where(eq(transactions.parentTransactionId, row.id))
-        .all()
-        .map((c) => c.id),
-    ];
-    for (const id of ids) unlinkOccurrenceByTransactionId(id);
-    const other = row.transferTransactionId
-      ? tx.select().from(transactions).where(eq(transactions.id, row.transferTransactionId)).get()
-      : undefined;
-    if (other) {
-      tx.update(transactions)
-        .set(restoreBankPayee(other))
-        .where(eq(transactions.id, other.id))
-        .run();
-    }
-    tx.delete(transactions).where(eq(transactions.parentTransactionId, row.id)).run();
-    tx.delete(transactions).where(eq(transactions.id, row.id)).run();
-    // The other side is an ordinary transaction again, worth its own amount
-    if (other) refreshMainAmounts([other.id]);
-  });
+  db.transaction((tx) => deleteTransactionRowIn(tx, row));
+}
+
+/**
+ * Deletes a transaction and its split parts, frees the schedule occurrences they paid, and
+ * makes a transfer's other side an ordinary transaction again. No transaction of its own, so
+ * a batch can delete many in one (the demo's SQLite can't nest them).
+ */
+export function deleteTransactionRowIn(
+  tx: DbExecutor,
+  row: { id: string; transferTransactionId: string | null },
+) {
+  const ids = [
+    row.id,
+    ...tx
+      .select({ id: transactions.id })
+      .from(transactions)
+      .where(eq(transactions.parentTransactionId, row.id))
+      .all()
+      .map((c) => c.id),
+  ];
+  for (const id of ids) unlinkOccurrenceByTransactionId(id);
+  const other = row.transferTransactionId
+    ? tx.select().from(transactions).where(eq(transactions.id, row.transferTransactionId)).get()
+    : undefined;
+  if (other) {
+    tx.update(transactions).set(restoreBankPayee(other)).where(eq(transactions.id, other.id)).run();
+  }
+  tx.delete(transactions).where(eq(transactions.parentTransactionId, row.id)).run();
+  tx.delete(transactions).where(eq(transactions.id, row.id)).run();
+  // The other side is an ordinary transaction again, worth its own amount
+  if (other) refreshMainAmounts([other.id]);
 }
