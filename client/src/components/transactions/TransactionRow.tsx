@@ -9,6 +9,7 @@ import { CategoryPicker } from './CategoryPicker';
 import { PayeePicker } from './PayeePicker';
 import { PayeeIcon } from '../payees/PayeeIcon';
 import { formatMoney } from '../../utils/currency';
+import { CHECKBOX_CLASS } from '../../utils/selection';
 import { useAccountCurrency } from '../../hooks/useCurrency';
 import { ForeignValue } from '../currency/ForeignValue';
 import { usePreferencesStore } from '../../store/preferencesStore';
@@ -125,7 +126,7 @@ export function TransactionRow({
               // React fires change on the click (or Space), whose event says if Shift was held
               onChange={(e) => onCheck((e.nativeEvent as MouseEvent).shiftKey === true)}
               aria-label={`Select ${tx.payeeName || (tx.transferTransactionId ? 'transfer' : 'transaction')}, ${tx.date}, ${formatMoney(tx.amount, currency)}`}
-              className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+              className={CHECKBOX_CLASS}
             />
           </div>
         )}

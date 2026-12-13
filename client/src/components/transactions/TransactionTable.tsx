@@ -6,6 +6,7 @@ import { useCanSave } from '../../hooks/useConnection';
 import { useUndoStore } from '../../store/undoStore';
 import {
   batchSummary,
+  CHECKBOX_CLASS,
   clickSelection,
   countTransactions,
   keepShown,
@@ -769,7 +770,7 @@ function SelectAllCheckbox({
         state === 'all' ? 'Clear selection' : `Select all ${countTransactions(count)} shown`
       }
       title={state === 'all' ? 'Clear selection' : 'Select all shown'}
-      className="w-4 h-4 rounded border-border text-brand-600 focus:ring-brand-500 cursor-pointer"
+      className={CHECKBOX_CLASS}
     />
   );
 }

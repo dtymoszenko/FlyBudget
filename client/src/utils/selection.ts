@@ -47,6 +47,13 @@ export function selectAllState(selected: ReadonlySet<string>, shown: readonly st
   return ticked === shown.length ? 'all' : 'some';
 }
 
+/**
+ * The row and select-all checkboxes: native, in the brand color, and drawn dark in the dark
+ * theme (the app's `.dark` class doesn't set `color-scheme`, so they'd stay white)
+ */
+export const CHECKBOX_CLASS =
+  'w-4 h-4 shrink-0 cursor-pointer accent-brand-600 disabled:cursor-default [.dark_&]:[color-scheme:dark]';
+
 export const countTransactions = (n: number) => `${n} ${n === 1 ? 'transaction' : 'transactions'}`;
 
 const SKIP_REASONS: Record<string, [string, string]> = {
