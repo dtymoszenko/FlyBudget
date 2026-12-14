@@ -11,10 +11,11 @@ export const inAccountBalance: SQL = isNull(transactions.parentTransactionId);
 
 /**
  * Rows that are money earned or spent, for income and spending reports: everything except
- * balance corrections (reconciliation, "Update value") the user left without a category.
+ * balance corrections (reconciliation, "Update value") the user left without a category,
+ * and security trades (which exchange cash for shares rather than earning or spending).
  * Balances and net worth still count those.
  */
-export const isIncomeOrSpending: SQL = sql`not (${transactions.isAdjustment} = 1 and ${transactions.categoryId} is null)`;
+export const isIncomeOrSpending: SQL = sql`not (${transactions.isAdjustment} = 1 and ${transactions.categoryId} is null) and not exists (select 1 from trades where trades.transaction_id = ${transactions.id})`;
 
 /** Sum of an account's transactions, as added to its starting balance. */
 export function accountTransactionSum(accountId: string): number {
