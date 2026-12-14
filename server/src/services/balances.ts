@@ -15,7 +15,7 @@ export const inAccountBalance: SQL = isNull(transactions.parentTransactionId);
  * and security trades (which exchange cash for shares rather than earning or spending).
  * Balances and net worth still count those.
  */
-export const isIncomeOrSpending: SQL = sql`not (${transactions.isAdjustment} = 1 and ${transactions.categoryId} is null) and not exists (select 1 from trades where trades.transaction_id = ${transactions.id})`;
+export const isIncomeOrSpending: SQL = sql`not (${transactions.isAdjustment} = 1 and ${transactions.categoryId} is null) and not exists (select 1 from trades where trades.transaction_id = coalesce(${transactions.parentTransactionId}, ${transactions.id}))`;
 
 /** Sum of an account's transactions, as added to its starting balance. */
 export function accountTransactionSum(accountId: string): number {
