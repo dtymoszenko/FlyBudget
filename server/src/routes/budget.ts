@@ -5,7 +5,7 @@ import { eq, and, gte, lte, lt, sql, inArray } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { monthBounds } from '../utils/date.js';
-import { mainAmount } from '../services/balances.js';
+import { isIncomeOrSpending, mainAmount } from '../services/balances.js';
 import { isMonth } from '../utils/validation.js';
 
 export const budgetRouter = Router();
@@ -41,7 +41,7 @@ budgetRouter.get('/:month', (req, res) => {
       spent: sql<number>`coalesce(sum(${mainAmount}), 0)`,
     })
     .from(transactions)
-    .where(and(gte(transactions.date, from), lte(transactions.date, to), onBudget))
+    .where(and(gte(transactions.date, from), lte(transactions.date, to), onBudget, isIncomeOrSpending))
     .groupBy(transactions.categoryId)
     .all();
 
@@ -61,7 +61,7 @@ budgetRouter.get('/:month', (req, res) => {
       total: sql<number>`coalesce(sum(${mainAmount}), 0)`,
     })
     .from(transactions)
-    .where(and(lt(transactions.date, from), onBudget))
+    .where(and(lt(transactions.date, from), onBudget, isIncomeOrSpending))
     .groupBy(transactions.categoryId)
     .all();
 
@@ -179,6 +179,7 @@ budgetRouter.get('/category/:categoryId/history', (req, res) => {
         gte(transactions.date, startDate),
         lt(transactions.date, endDate),
         onBudget,
+        isIncomeOrSpending,
       ),
     )
     .groupBy(sql`strftime('%Y-%m', ${transactions.date})`)
@@ -272,6 +273,7 @@ budgetRouter.get('/:month/summary', (req, res) => {
         lte(transactions.date, to),
         eq(categoryGroups.isIncome, 1),
         onBudget,
+        isIncomeOrSpending,
       ),
     )
     .get();
@@ -289,7 +291,7 @@ budgetRouter.get('/:month/summary', (req, res) => {
     .from(transactions)
     .innerJoin(categories, eq(transactions.categoryId, categories.id))
     .innerJoin(categoryGroups, eq(categories.groupId, categoryGroups.id))
-    .where(and(lt(transactions.date, from), eq(categoryGroups.isIncome, 1), onBudget))
+    .where(and(lt(transactions.date, from), eq(categoryGroups.isIncome, 1), onBudget, isIncomeOrSpending))
     .get();
 
   const priorBudgetedRow = db

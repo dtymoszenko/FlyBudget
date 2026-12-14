@@ -1,6 +1,6 @@
 import { db } from '../db/index.js';
-import { payees, transactions } from '../db/schema.js';
-import { eq } from 'drizzle-orm';
+import { payees, trades, transactions } from '../db/schema.js';
+import { eq, inArray } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { unlinkOccurrenceByTransactionId } from './matchingEngine.js';
 import { refreshMainAmounts } from './mainAmountService.js';
@@ -65,6 +65,13 @@ export function setSplitParts(
       .from(transactions)
       .where(eq(transactions.parentTransactionId, row.id))
       .all();
+    const oldIds = old.map((c) => c.id);
+    if (
+      oldIds.length &&
+      tx.select({ id: trades.id }).from(trades).where(inArray(trades.transactionId, oldIds)).get()
+    ) {
+      throw new Error('Cannot replace split parts linked to a trade');
+    }
     for (const c of old) unlinkOccurrenceByTransactionId(c.id);
     tx.delete(transactions).where(eq(transactions.parentTransactionId, row.id)).run();
     tx.update(transactions)
