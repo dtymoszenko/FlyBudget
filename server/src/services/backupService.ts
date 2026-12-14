@@ -21,6 +21,8 @@ import {
   schedules,
   simplefinAccountMappings,
   enableBankingAccountMappings,
+  tickerPrices,
+  trades,
   transactions,
   transferMatchDismissals,
 } from '../db/schema.js';
@@ -41,12 +43,14 @@ export const BACKUP_VERSION = 3;
 const TABLES = {
   budgetSettings,
   exchangeRates,
+  tickerPrices,
   accounts,
   categoryGroups,
   categories,
   payees,
   schedules,
   transactions,
+  trades,
   scheduleOccurrences,
   scheduleMatchDismissals,
   transferMatchDismissals,

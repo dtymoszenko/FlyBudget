@@ -501,6 +501,12 @@ export const budgetSettings = sqliteTable('budget_settings', {
   ratesUrl: text('rates_url'),
   ratesLastFetchedAt: text('rates_last_fetched_at'),
   ratesLastError: text('rates_last_error'),
+  /** 1 = download EOD ticker prices (opt in: it's a request to another server) */
+  pricesEnabled: integer('prices_enabled').notNull().default(0),
+  /** Where to download EOD ticker prices from; null = default Yahoo Finance chart endpoint */
+  pricesUrl: text('prices_url'),
+  pricesLastFetchedAt: text('prices_last_fetched_at'),
+  pricesLastError: text('prices_last_error'),
   updatedAt: text('updated_at')
     .notNull()
     .default(sql`(datetime('now'))`),
@@ -525,4 +531,56 @@ export const exchangeRates = sqliteTable(
       .default(sql`(datetime('now'))`),
   },
   (table) => [index('exchange_rates_pair_date_idx').on(table.base, table.quote, table.date)],
+);
+
+/**
+ * Security trades (buy/sell) linked 1-to-1 to a cash `transactions` row.
+ * `transactions.amount` holds the cash impact; `trades` holds the position details.
+ */
+export const trades = sqliteTable(
+  'trades',
+  {
+    id: text('id').primaryKey(),
+    transactionId: text('transaction_id')
+      .notNull()
+      .unique()
+      .references(() => transactions.id, { onDelete: 'cascade' }),
+    /** 'buy' | 'sell' */
+    tradeType: text('trade_type').notNull(),
+    /** Uppercase ticker symbol (e.g. 'AAPL', 'VTI', 'BTC-USD') */
+    symbol: text('symbol').notNull(),
+    /** Security classification: 'Stock' | 'ETF' | 'Mutual Fund' | 'Crypto' | null */
+    assetType: text('asset_type'),
+    /** Exact decimal string of shares/units traded (e.g. '10', '2.5', '0.00125') */
+    quantity: text('quantity').notNull(),
+    /** Price per share/unit in the account's currency minor units */
+    price: integer('price').notNull(),
+    /** Optional commission/fee in the account's currency minor units (always >= 0) */
+    fee: integer('fee').notNull().default(0),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(datetime('now'))`),
+  },
+  (table) => [index('trades_symbol_idx').on(table.symbol)],
+);
+
+/**
+ * End-of-day ticker prices: on `date`, 1 unit of `symbol` was `price` in `currency` (minor units).
+ * Ids are `source:date:symbol`, mirroring `exchange_rates`.
+ */
+export const tickerPrices = sqliteTable(
+  'ticker_prices',
+  {
+    id: text('id').primaryKey(),
+    symbol: text('symbol').notNull(),
+    date: text('date').notNull(),
+    price: integer('price').notNull(),
+    currency: text('currency').notNull(),
+    /** api | manual | trade */
+    source: text('source').notNull(),
+    createdAt: text('created_at')
+      .notNull()
+      .default(sql`(datetime('now'))`),
+  },
+  (table) => [index('ticker_prices_symbol_date_idx').on(table.symbol, table.date)],
 );

@@ -32,6 +32,10 @@ export function getBudgetSettings(): BudgetSettings {
       ratesUrl: null,
       ratesLastFetchedAt: null,
       ratesLastError: null,
+      pricesEnabled: 0,
+      pricesUrl: null,
+      pricesLastFetchedAt: null,
+      pricesLastError: null,
       updatedAt: new Date(0).toISOString(),
     }
   );
