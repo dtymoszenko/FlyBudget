@@ -1,9 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { CategoryPicker } from './CategoryPicker';
 import type { CategoryGroup } from '../../types';
 import { countTransactions } from '../../utils/selection';
+import { useCanSave } from '../../hooks/useConnection';
+import { useFormReset } from '../../hooks/useFormReset';
+import { SavingPausedHint } from '../connection/SavingPausedHint';
 
 interface EditCategoryModalProps {
   isOpen: boolean;
@@ -24,18 +27,19 @@ export function EditCategoryModal({
   // Null until something is picked; "Uncategorized" is a choice too (id null)
   const [choice, setChoice] = useState<{ id: string | null } | null>(null);
   const [busy, setBusy] = useState(false);
+  const canSave = useCanSave();
 
   // A fresh choice every time it opens, however it was closed last time
-  useEffect(() => {
-    if (isOpen) setChoice(null);
-  }, [isOpen]);
+  useFormReset(isOpen ? 'open' : null, () => setChoice(null));
 
   const close = () => {
     if (!busy) onClose();
   };
 
   async function handleConfirm() {
-    if (!choice) return;
+    // Checked again on click: the connection may have dropped since the dialog opened. The
+    // dialog stays open so it can be applied once FlyBudget reconnects.
+    if (!choice || !canSave || count === 0) return;
     setBusy(true);
     try {
       await onConfirm(choice.id);
@@ -63,12 +67,17 @@ export function EditCategoryModal({
             onClose={noop}
           />
         </div>
+        <SavingPausedHint />
       </div>
       <div className="flex justify-end gap-3 mt-6">
         <Button variant="secondary" onClick={close} disabled={busy}>
           Cancel
         </Button>
-        <Button variant="primary" disabled={!choice || busy} onClick={handleConfirm}>
+        <Button
+          variant="primary"
+          disabled={!choice || busy || count === 0 || !canSave}
+          onClick={handleConfirm}
+        >
           {busy ? 'Applying…' : 'Apply Category'}
         </Button>
       </div>

@@ -1,15 +1,18 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { createPortal } from 'react-dom';
 import { Plus, Receipt, SearchX, Upload, Link2, ChevronDown } from 'lucide-react';
 import { useTransactions, useBatchDelete, useBatchSetCategory } from '../../hooks/useTransactions';
 import { useCanSave } from '../../hooks/useConnection';
-import { useUndoStore } from '../../store/undoStore';
+import { useUndoStore, type UndoCommand } from '../../store/undoStore';
+import { ApiError } from '../../api/client';
 import {
   batchSummary,
   CHECKBOX_CLASS,
   clickSelection,
   countTransactions,
   keepShown,
+  MAX_BATCH_SIZE,
   selectAllState,
 } from '../../utils/selection';
 import { useCategories } from '../../hooks/useCategories';
@@ -89,13 +92,16 @@ export function TransactionTable({
   const [actionResult, setActionResult] = useState<{
     message: string;
     tone: 'done' | 'error';
-    canUndo: boolean;
+    /** The undo entry the action added: Undo is offered while it's still the latest one */
+    command: UndoCommand | null;
   } | null>(null);
 
   const batchSetCategory = useBatchSetCategory();
   const batchDelete = useBatchDelete();
   const canSave = useCanSave();
   const undo = useUndoStore((st) => st.undo);
+  const latestUndo = useUndoStore((st) => st.undoStack[st.undoStack.length - 1] ?? null);
+  const queryClient = useQueryClient();
 
   const showAccountCol = !accountId;
 
@@ -295,23 +301,46 @@ export function TransactionTable({
 
   /** Runs on the rows ticked when it starts; rows ticked meanwhile stay ticked */
   async function runBatch(
-    action: (ids: string[]) => Promise<{ message: string; canUndo: boolean }>,
+    action: (ids: string[]) => Promise<{ message: string; command: UndoCommand | null }>,
   ) {
     const ids = [...selection];
+    // Nothing to send, or more than one request takes (the server would refuse it)
+    if (ids.length === 0 || ids.length > MAX_BATCH_SIZE) return;
     setActionResult(null);
     try {
-      const { message, canUndo } = await action(ids);
+      const { message, command } = await action(ids);
       setSelectedIds((prev) => {
         const next = new Set(prev);
         for (const id of ids) next.delete(id);
         return next;
       });
-      setActionResult({ message, tone: 'done', canUndo });
+      setActionResult({ message, tone: 'done', command });
     } catch (e) {
+      // The server answered with an error: the batch ran in one database transaction, so
+      // nothing changed. Otherwise the answer was lost and the batch may have run anyway.
+      if (e instanceof ApiError) {
+        setActionResult({
+          message: `Nothing was changed: ${e.message}`,
+          tone: 'error',
+          command: null,
+        });
+        return;
+      }
+      for (const key of [
+        'transactions',
+        'accounts',
+        'schedules',
+        'schedule-occurrences',
+        'schedule-summary',
+        'match-suggestions',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
       setActionResult({
-        message: `Nothing was changed: ${e instanceof Error ? e.message : 'the request failed'}`,
+        message:
+          "FlyBudget didn't answer, so it isn't known whether this was done. Check the list before trying again.",
         tone: 'error',
-        canUndo: false,
+        command: null,
       });
     }
   }
@@ -323,10 +352,7 @@ export function TransactionTable({
       const done = categoryId
         ? `${countTransactions(n)} moved to ${categoryMap.get(categoryId)?.name ?? 'the category'}`
         : `${countTransactions(n)} uncategorized`;
-      return {
-        message: batchSummary(done, result.skipped),
-        canUndo: n > 0,
-      };
+      return { message: batchSummary(done, result.skipped), command: result.command };
     });
 
   const handleBatchDelete = () =>
@@ -337,7 +363,7 @@ export function TransactionTable({
           `Deleted ${countTransactions(result.deleted.length)}`,
           result.skipped,
         ),
-        canUndo: result.deleted.length > 0,
+        command: result.command,
       };
     });
 
@@ -346,7 +372,8 @@ export function TransactionTable({
     { label: 'Clear selection', onClick: clearSelection, divider: true },
     { label: 'Delete', danger: true, onClick: () => setShowDeleteModal(true) },
   ];
-  const groupActionsDisabled = selection.size === 0 || busy || !canSave || isLoading;
+  const tooMany = selection.size > MAX_BATCH_SIZE;
+  const groupActionsDisabled = selection.size === 0 || tooMany || busy || !canSave || isLoading;
 
   function handleCreate(data: CreateTransactionData) {
     if (data.categoryId?.startsWith('transfer:') && accountId) {
@@ -396,6 +423,7 @@ export function TransactionTable({
           <span className="text-xs text-text-tertiary">
             {transactions.length} transactions
             {selection.size > 0 && ` · ${selection.size} selected`}
+            {tooMany && ` (at most ${MAX_BATCH_SIZE.toLocaleString()} at a time)`}
           </span>
           {busy && <span className="text-xs text-text-tertiary">Working…</span>}
           <div role="status" aria-live="polite" className="contents">
@@ -408,12 +436,15 @@ export function TransactionTable({
                 }`}
               >
                 {actionResult.message}
-                {actionResult.canUndo && (
+                {actionResult.command && actionResult.command === latestUndo && (
                   <button
                     className="underline cursor-pointer hover:text-brand-800"
                     onClick={() => {
+                      const { command } = actionResult;
                       setActionResult(null);
-                      void undo();
+                      // Only this action's entry: another change may have been made since
+                      const stack = useUndoStore.getState().undoStack;
+                      if (stack[stack.length - 1] === command) void undo();
                     }}
                   >
                     Undo
@@ -432,9 +463,11 @@ export function TransactionTable({
               title={
                 !canSave
                   ? 'Group actions are paused until FlyBudget reconnects'
-                  : selection.size === 0
-                    ? 'Tick transactions to act on them together'
-                    : undefined
+                  : tooMany
+                    ? `Group actions work on at most ${MAX_BATCH_SIZE.toLocaleString()} transactions at a time`
+                    : selection.size === 0
+                      ? 'Tick transactions to act on them together'
+                      : undefined
               }
               trigger={
                 <span className="flex items-center gap-1.5 text-sm">

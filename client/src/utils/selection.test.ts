@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import fc from 'fast-check';
-import { batchSummary, clickSelection, keepShown, selectAllState } from './selection';
+import {
+  batchSummary,
+  clickSelection,
+  keepShown,
+  selectAllState,
+  skippedSummary,
+} from './selection';
 
 const ORDER = ['a', 'b', 'c', 'd', 'e', 'f'];
 const arbOrder = fc.uniqueArray(fc.string({ minLength: 1, maxLength: 4 }), {
@@ -94,6 +100,15 @@ describe('batchSummary', () => {
       ]),
     ).toBe(
       '2 transactions moved to Food. 3 skipped: a transfer (transfers have no category), 2 split transactions (categorize their parts instead).',
+    );
+  });
+});
+
+describe('skippedSummary', () => {
+  it('is empty when nothing was skipped, and names the reasons otherwise', () => {
+    expect(skippedSummary([])).toBe('');
+    expect(skippedSummary([{ reason: 'currency_changed' }, { reason: 'exists' }])).toBe(
+      "2 skipped: its account's currency changed since, already there.",
     );
   });
 });

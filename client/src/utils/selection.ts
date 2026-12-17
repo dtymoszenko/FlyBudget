@@ -65,14 +65,18 @@ const SKIP_REASONS: Record<string, [string, string]> = {
   reconciled: ['reconciled', 'reconciled'],
   not_found: ['no longer there', 'no longer there'],
   exists: ['already there', 'already there'],
+  currency_changed: [
+    "its account's currency changed since",
+    "their account's currency changed since",
+  ],
 };
 
-/**
- * What a group action did, in a sentence: "2 transactions moved to Groceries. 1 skipped: a
- * transfer (transfers have no category)."
- */
-export function batchSummary(done: string, skipped: { reason: string }[]) {
-  if (!skipped.length) return done;
+/** The most transactions one group action takes (the server's limit for one request) */
+export const MAX_BATCH_SIZE = 10_000;
+
+/** What was skipped and why: "2 skipped: reconciled, a transfer (…)", or "" for none */
+export function skippedSummary(skipped: { reason: string }[]) {
+  if (!skipped.length) return '';
   const byReason = new Map<string, number>();
   for (const s of skipped) byReason.set(s.reason, (byReason.get(s.reason) ?? 0) + 1);
   const why = [...byReason]
@@ -81,5 +85,14 @@ export function batchSummary(done: string, skipped: { reason: string }[]) {
       return n === 1 ? one : `${n} ${many}`;
     })
     .join(', ');
-  return `${done}. ${skipped.length} skipped: ${why}.`;
+  return `${skipped.length} skipped: ${why}.`;
+}
+
+/**
+ * What a group action did, in a sentence: "2 transactions moved to Groceries. 1 skipped: a
+ * transfer (transfers have no category)."
+ */
+export function batchSummary(done: string, skipped: { reason: string }[]) {
+  if (!skipped.length) return done;
+  return `${done}. ${skippedSummary(skipped)}`;
 }

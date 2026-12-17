@@ -1,6 +1,7 @@
 import { useQuery, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query';
 import * as txApi from '../api/transactions';
-import { useUndoStore } from '../store/undoStore';
+import { useUndoStore, type UndoCommand } from '../store/undoStore';
+import { skippedSummary } from '../utils/selection';
 import type { Transaction, TransactionQueryParams } from '../types';
 
 function findTxInCache(qc: QueryClient, id: string): Transaction | undefined {
@@ -224,9 +225,13 @@ export function useImportConfirm() {
 
 const plural = (n: number) => `${n} ${n === 1 ? 'transaction' : 'transactions'}`;
 
+/** A batch's answer, with the undo entry it added (null if nothing changed) */
+export type WithUndo<T> = T & { command: UndoCommand | null };
+
 /**
  * Gives many transactions one category in one request. One undo entry puts each one's previous
- * category back; the list refreshes once.
+ * category back; the list refreshes once. Undo and redo act only on rows the last step
+ * actually changed, and say which were skipped.
  */
 export function useBatchSetCategory() {
   const qc = useQueryClient();
@@ -235,57 +240,94 @@ export function useBatchSetCategory() {
     qc.invalidateQueries({ queryKey: ['accounts'] });
   };
   return useMutation({
-    mutationFn: ({ ids, categoryId }: { ids: string[]; categoryId: string | null }) =>
-      txApi.batchSetCategory(ids.map((id) => ({ id, categoryId }))),
-    onSuccess: (result, { categoryId }) => {
-      refresh();
-      if (!result.updated.length) return;
-      const items = result.updated.map((id) => ({ id, categoryId }));
-      useUndoStore.getState().push({
+    mutationFn: async ({
+      ids,
+      categoryId,
+    }: {
+      ids: string[];
+      categoryId: string | null;
+    }): Promise<WithUndo<txApi.BatchSetCategoryResult>> => {
+      const result = await txApi.batchSetCategory(ids.map((id) => ({ id, categoryId })));
+      if (!result.updated.length) return { ...result, command: null };
+      const previous = new Map(result.before.map((b) => [b.id, b.categoryId]));
+      // The rows the last step changed: only those are undone or redone next
+      let changed = result.updated;
+      const command: UndoCommand = {
         description: `Change the category of ${plural(result.updated.length)}`,
         undo: async () => {
-          await txApi.batchSetCategory(result.before);
+          if (!changed.length) return;
+          const r = await txApi.batchSetCategory(
+            changed.map((id) => ({ id, categoryId: previous.get(id) ?? null })),
+          );
+          changed = r.updated;
           refresh();
+          return skippedSummary(r.skipped);
         },
         redo: async () => {
-          await txApi.batchSetCategory(items);
+          if (!changed.length) return;
+          const r = await txApi.batchSetCategory(changed.map((id) => ({ id, categoryId })));
+          for (const b of r.before) previous.set(b.id, b.categoryId);
+          changed = r.updated;
           refresh();
+          return skippedSummary(r.skipped);
         },
-      });
+      };
+      return { ...result, command };
+    },
+    onSuccess: (result) => {
+      refresh();
+      if (result.command) useUndoStore.getState().push(result.command);
     },
   });
 }
 
 /**
- * Deletes many transactions in one request. One undo entry brings them all back with their
- * ids, split parts, transfer links and paid schedule occurrences; the list refreshes once.
+ * Deletes many transactions in one request. One undo entry brings them back with their ids,
+ * split parts, transfer links and paid schedule occurrences, as far as those are still there;
+ * the list refreshes once. Rows that couldn't be brought back are named, and aren't deleted
+ * again by redo.
  */
 export function useBatchDelete() {
   const qc = useQueryClient();
   const refresh = () => {
     qc.invalidateQueries({ queryKey: ['transactions'] });
     qc.invalidateQueries({ queryKey: ['accounts'] });
+    // Paid occurrences and suggestions change with the transactions (see useSchedules)
     qc.invalidateQueries({ queryKey: ['schedules'] });
+    qc.invalidateQueries({ queryKey: ['schedule-occurrences'] });
+    qc.invalidateQueries({ queryKey: ['schedule-summary'] });
+    qc.invalidateQueries({ queryKey: ['match-suggestions'] });
   };
   return useMutation({
-    mutationFn: (ids: string[]) => txApi.batchDelete(ids),
-    onSuccess: (result) => {
-      refresh();
-      if (!result.deleted.length) return;
-      // Redo deletes the same ids again (undo gave them back), with a fresh snapshot
+    mutationFn: async (ids: string[]): Promise<WithUndo<txApi.BatchDeleteResult>> => {
+      const result = await txApi.batchDelete(ids);
+      if (!result.deleted.length) return { ...result, command: null };
+      // Redo deletes the ids undo gave back, with a fresh snapshot
       let snapshot = result.snapshot;
-      const ids = result.deleted;
-      useUndoStore.getState().push({
-        description: `Delete ${plural(ids.length)}`,
+      let changed = result.deleted;
+      const command: UndoCommand = {
+        description: `Delete ${plural(result.deleted.length)}`,
         undo: async () => {
-          await txApi.batchRestore(snapshot);
+          const r = await txApi.batchRestore(snapshot);
+          changed = r.restored;
           refresh();
+          return skippedSummary(r.skipped);
         },
         redo: async () => {
-          snapshot = (await txApi.batchDelete(ids)).snapshot;
+          const r = changed.length
+            ? await txApi.batchDelete(changed)
+            : { deleted: [], skipped: [], snapshot };
+          snapshot = r.snapshot;
+          changed = r.deleted;
           refresh();
+          return skippedSummary(r.skipped);
         },
-      });
+      };
+      return { ...result, command };
+    },
+    onSuccess: (result) => {
+      refresh();
+      if (result.command) useUndoStore.getState().push(result.command);
     },
   });
 }

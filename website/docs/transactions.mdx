@@ -89,9 +89,12 @@ was ticked, like in Gmail. The box above the list ticks every row shown, or clea
 
 Only rows you can see are ever changed: changing the search, the filters or the period unticks
 rows that are no longer shown. Each group action is one step for **Undo** (in the message after
-it, or with Ctrl+Z / ⌘Z); undoing a delete brings the transactions back exactly, with their
-splits, transfer links and recurring payments. Group actions need the connection to FlyBudget,
-so they wait while it's down.
+it, or with Ctrl+Z / ⌘Z). Undoing a delete brings the transactions back with their splits,
+transfer links and recurring payments, as far as what they were linked to is still there: if an
+account, category or payee was deleted since, a transfer's other side changed, or an account's
+currency changed, that part isn't restored, and the message says what was skipped. A group
+action works on up to 10,000 transactions at a time. Group actions need the connection to
+FlyBudget, so they wait while it's down.
 
 ## Splits
 

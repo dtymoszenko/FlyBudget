@@ -9,7 +9,8 @@ import {
   transactions,
 } from '../db/schema.js';
 import { deleteTransactionRowIn } from './transactionHelpers.js';
-import { refreshMainAmounts } from './mainAmountService.js';
+import { accountCurrency, currencyContext, refreshMainAmounts } from './mainAmountService.js';
+import { pairProblem } from './transferService.js';
 
 // Changes to many transactions at once (the transaction list's group actions). Each batch runs
 // in one database transaction and answers per row: what was done and what was skipped, and why.
@@ -18,7 +19,8 @@ export type TxRow = typeof transactions.$inferSelect;
 export type OccurrenceRow = typeof scheduleOccurrences.$inferSelect;
 
 /** Why a row was left alone */
-export type SkipReason = 'not_found' | 'reconciled' | 'split' | 'transfer' | 'exists';
+export type SkipReason =
+  'not_found' | 'reconciled' | 'split' | 'transfer' | 'exists' | 'currency_changed';
 export interface Skipped {
   id: string;
   reason: SkipReason;
@@ -32,7 +34,19 @@ export interface DeletedSnapshot {
   partners: TxRow[];
   /** Schedule occurrences a deleted row had paid, as they were */
   occurrences: OccurrenceRow[];
+  /** The currency each deleted row's account was in: amounts only mean the same in it */
+  accounts: { id: string; currency: string | null }[];
 }
+
+/**
+ * Undo sends the snapshot back in one request, which the server only accepts up to its JSON
+ * body limit (10 MB); a deletion whose snapshot wouldn't fit is refused before anything is
+ * deleted. Kept below the limit for the request's own wrapping.
+ */
+export const MAX_SNAPSHOT_BYTES = 9 * 1024 * 1024;
+/** The restore request's own limits on each list (routes/transactions.ts) */
+export const MAX_SNAPSHOT_ROWS = 500_000;
+export const MAX_SNAPSHOT_PARTNERS = 10_000;
 
 export class BatchError extends Error {
   constructor(
@@ -118,23 +132,37 @@ export function deleteMany(ids: string[]) {
   });
   // A part whose split transaction is deleted too goes with it
   const deletableIds = new Set(deletable.map((r) => r.id));
-  const roots = deletable.filter(
+  const candidates = deletable.filter(
     (r) => !r.parentTransactionId || !deletableIds.has(r.parentTransactionId),
   );
 
   // Snapshot everything first: deleting one side of a transfer changes the other
-  const parts = roots.length
+  const candidateParts = candidates.length
     ? db
         .select()
         .from(transactions)
         .where(
           inArray(
             transactions.parentTransactionId,
-            roots.map((r) => r.id),
+            candidates.map((r) => r.id),
           ),
         )
         .all()
     : [];
+  // A split with a reconciled part is left whole: deleting it would delete the locked part
+  const locked = new Set(
+    candidateParts.filter((p) => p.reconciled === 1).map((p) => p.parentTransactionId!),
+  );
+  const roots = candidates.filter((r) => !locked.has(r.id));
+  const parts = candidateParts.filter((p) => !locked.has(p.parentTransactionId!));
+  for (const r of deletable) {
+    if (locked.has(r.id) || (r.parentTransactionId && locked.has(r.parentTransactionId))) {
+      skipped.push({ id: r.id, reason: 'reconciled' });
+    }
+  }
+  const kept = deletable.filter(
+    (r) => !locked.has(r.id) && !(r.parentTransactionId && locked.has(r.parentTransactionId)),
+  );
   const rows = [...byId([...roots, ...parts]).values()];
   const goneIds = new Set(rows.map((r) => r.id));
   const partners = rowsIn(
@@ -150,6 +178,26 @@ export function deleteMany(ids: string[]) {
         .all()
     : [];
 
+  const ctx = currencyContext();
+  const snapshot: DeletedSnapshot = {
+    rows,
+    partners,
+    occurrences,
+    accounts: [...new Set(rows.map((r) => r.accountId))].map((id) => ({
+      id,
+      currency: accountCurrency(id, ctx),
+    })),
+  };
+  // Undo has to be able to send this back: refuse now rather than delete without a way back
+  if (
+    rows.length > MAX_SNAPSHOT_ROWS ||
+    occurrences.length > MAX_SNAPSHOT_ROWS ||
+    partners.length > MAX_SNAPSHOT_PARTNERS ||
+    Buffer.byteLength(JSON.stringify(snapshot)) > MAX_SNAPSHOT_BYTES
+  ) {
+    throw new BatchError(413, 'Too many transactions to delete at once. Delete fewer at a time.');
+  }
+
   const deleted: string[] = [];
   db.transaction((tx) => {
     for (const row of roots) {
@@ -164,9 +212,8 @@ export function deleteMany(ids: string[]) {
       deleted.push(row.id);
     }
   });
-  for (const r of deletable) if (!roots.includes(r)) deleted.push(r.id);
+  for (const r of kept) if (!roots.includes(r)) deleted.push(r.id);
 
-  const snapshot: DeletedSnapshot = { rows, partners, occurrences };
   return { deleted, skipped, snapshot };
 }
 
@@ -203,28 +250,42 @@ export function restoreDeleted(snapshot: DeletedSnapshot) {
   ]);
   const liveSchedules = has(schedules)(snapshot.rows.map((r) => r.scheduleId));
 
+  // An amount only means the same in the currency it was entered in
+  const ctx = currencyContext();
+  const snapshotCurrency = new Map(snapshot.accounts.map((a) => [a.id, a.currency]));
+  const currencyChanged = (accountId: string) =>
+    !snapshotCurrency.has(accountId) ||
+    snapshotCurrency.get(accountId) !== accountCurrency(accountId, ctx);
+
   // A split comes back whole or not at all
-  const blocked = new Set<string>();
+  const blocked = new Map<string, SkipReason>();
+  const block = (r: TxRow, reason: SkipReason) => {
+    const root = r.parentTransactionId ?? r.id;
+    if (!blocked.has(root)) blocked.set(root, reason);
+  };
   for (const r of snapshot.rows) {
-    if (taken.has(r.id)) blocked.add(r.parentTransactionId ?? r.id);
-    if (!liveAccounts.has(r.accountId)) blocked.add(r.parentTransactionId ?? r.id);
+    if (taken.has(r.id)) block(r, 'exists');
+    else if (!liveAccounts.has(r.accountId)) block(r, 'not_found');
+    else if (currencyChanged(r.accountId)) block(r, 'currency_changed');
   }
   const toRestore = snapshot.rows.filter((r) => !blocked.has(r.parentTransactionId ?? r.id));
   for (const r of snapshot.rows) {
-    if (!r.parentTransactionId && blocked.has(r.id)) {
-      skipped.push({ id: r.id, reason: taken.has(r.id) ? 'exists' : 'not_found' });
-    }
+    const reason = !r.parentTransactionId && blocked.get(r.id);
+    if (reason) skipped.push({ id: r.id, reason });
   }
   const restoredIds = new Set(toRestore.map((r) => r.id));
+  const restoredById = byId(toRestore);
   const currentPartners = byId(rowsIn(snapshot.partners.map((p) => p.id)));
-  // A partner is linked back only if it's still there and still unlinked
+  // A partner is linked back only if it's still there, still unlinked, and as it is now could
+  // still be the other side of the restored row (same checks as linking a transfer by hand)
   const relink = snapshot.partners.filter((p) => {
     const now = currentPartners.get(p.id);
+    const restored = p.transferTransactionId ? restoredById.get(p.transferTransactionId) : null;
     return (
       now &&
       !now.transferTransactionId &&
-      p.transferTransactionId &&
-      restoredIds.has(p.transferTransactionId)
+      restored &&
+      !pairProblem(restored, now, (accountId) => accountCurrency(accountId, ctx))
     );
   });
   const relinked = new Set(relink.map((p) => p.id));
@@ -249,6 +310,8 @@ export function restoreDeleted(snapshot: DeletedSnapshot) {
       tx.update(transactions)
         .set({
           transferTransactionId: p.transferTransactionId,
+          // A transfer has no category, as when it's linked by hand
+          categoryId: null,
           payeeId: p.payeeId && livePayees.has(p.payeeId) ? p.payeeId : null,
           payeeName: p.payeeName,
         })

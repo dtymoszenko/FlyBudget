@@ -7,6 +7,7 @@ import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { eq, inArray } from 'drizzle-orm';
 import { db } from '../db/index.js';
 import {
+  accounts,
   categories,
   categoryGroups,
   scheduleOccurrences,
@@ -287,5 +288,94 @@ describe('delete and restore', () => {
       ),
       { numRuns: 25 },
     );
+  });
+});
+
+describe('review fixes', () => {
+  it('leaves a split whole when one of its parts is reconciled', async () => {
+    const a = await account('Fix split');
+    const s = await split(a);
+    const parts = db
+      .select()
+      .from(transactions)
+      .where(eq(transactions.parentTransactionId, s))
+      .all();
+    db.update(transactions).set({ reconciled: 1 }).where(eq(transactions.id, parts[0].id)).run();
+    const before = dump([a]);
+    const { status, body } = await batch({ action: 'delete', ids: [s, parts[1].id] });
+    expect(status).toBe(200);
+    expect(body.deleted).toEqual([]);
+    expect(
+      body.skipped.sort((x: { id: string }, y: { id: string }) => x.id.localeCompare(y.id)),
+    ).toEqual(
+      [
+        { id: s, reason: 'reconciled' },
+        { id: parts[1].id, reason: 'reconciled' },
+      ].sort((x, y) => x.id.localeCompare(y.id)),
+    );
+    expect(dump([a])).toEqual(before);
+  });
+
+  it("doesn't restore into an account whose currency changed", async () => {
+    const a = await account('Fix currency');
+    const p = await plain(a);
+    const { body } = await batch({ action: 'delete', ids: [p] });
+    expect(body.snapshot.accounts).toEqual([{ id: a, currency: null }]);
+    db.update(accounts).set({ currency: 'JPY' }).where(eq(accounts.id, a)).run();
+    const restored = await batch({ action: 'restore', snapshot: body.snapshot });
+    expect(restored.status).toBe(200);
+    expect(restored.body.restored).toEqual([]);
+    expect(restored.body.skipped).toEqual([{ id: p, reason: 'currency_changed' }]);
+    expect(row(p)).toBeUndefined();
+  });
+
+  it('relinks a transfer partner only if it still matches, and clears its category', async () => {
+    const a = await account('Fix relink A');
+    const b = await account('Fix relink B');
+    const t1 = await transfer(a, b);
+    const t2 = await transfer(a, b);
+    const del = await batch({ action: 'delete', ids: [t1.id, t2.id] });
+    const [p1, p2] = [t1.transferTransactionId!, t2.transferTransactionId!];
+    // While unlinked: one partner gets a category, the other a different amount
+    db.update(transactions).set({ categoryId: 'c-food' }).where(eq(transactions.id, p1)).run();
+    db.update(transactions).set({ amount: 1 }).where(eq(transactions.id, p2)).run();
+
+    await batch({ action: 'restore', snapshot: del.body.snapshot });
+    expect(row(t1.id)!.transferTransactionId).toBe(p1);
+    expect(row(p1)).toMatchObject({ transferTransactionId: t1.id, categoryId: null });
+    // Not equal and opposite any more: both come back unlinked
+    expect(row(t2.id)!.transferTransactionId).toBeNull();
+    expect(row(p2)!.transferTransactionId).toBeNull();
+  });
+
+  it('accepts converted amounts larger than any entered amount in a snapshot', async () => {
+    const a = await account('Fix main amount');
+    const p = await plain(a);
+    const { body } = await batch({ action: 'delete', ids: [p] });
+    body.snapshot.rows[0].mainAmount = -12_000_000_000_000;
+    body.snapshot.rows[0].mainAmountSource = 'manual';
+    const restored = await batch({ action: 'restore', snapshot: body.snapshot });
+    expect(restored.status).toBe(200);
+    expect(restored.body.restored).toEqual([p]);
+  });
+
+  it("refuses a deletion whose undo snapshot couldn't be sent back, deleting nothing", async () => {
+    const a = await account('Fix oversized');
+    const notes = 'x'.repeat(5_000);
+    const many = Array.from({ length: 2_000 }, (_, i) => ({
+      id: `big-${i}`,
+      accountId: a,
+      date: '2097-04-01',
+      amount: -100,
+      notes,
+    }));
+    for (let i = 0; i < many.length; i += 200) {
+      db.insert(transactions)
+        .values(many.slice(i, i + 200))
+        .run();
+    }
+    const { status } = await batch({ action: 'delete', ids: many.map((r) => r.id) });
+    expect(status).toBe(413);
+    expect(dump([a])).toHaveLength(many.length);
   });
 });

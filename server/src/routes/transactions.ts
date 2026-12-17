@@ -31,6 +31,8 @@ import { isForeign } from '../utils/currencies.js';
 import {
   BatchError,
   deleteMany,
+  MAX_SNAPSHOT_PARTNERS,
+  MAX_SNAPSHOT_ROWS,
   restoreDeleted,
   setCategories,
 } from '../services/batchTransactions.js';
@@ -567,6 +569,9 @@ transactionsRouter.post('/import/confirm', (req, res) => {
 const MAX_BATCH = 10_000;
 const ids = z.array(id).min(1).max(MAX_BATCH);
 const nullableId = id.nullable();
+// A stored value in the budget's currency can be larger than any amount entered: a rate
+// above 1 multiplies it. Any whole number JavaScript holds exactly is accepted back.
+const mainCents = z.number().int().min(Number.MIN_SAFE_INTEGER).max(Number.MAX_SAFE_INTEGER);
 const snapshotRow = z.object({
   id,
   accountId: id,
@@ -584,7 +589,7 @@ const snapshotRow = z.object({
   importedPayee: z.string().max(500).nullable(),
   isAdjustment: z.union([z.literal(0), z.literal(1)]),
   scheduleId: nullableId,
-  mainAmount: cents.nullable(),
+  mainAmount: mainCents.nullable(),
   mainAmountSource: z.string().max(20).nullable(),
   createdAt: z.string().max(40),
 });
@@ -614,9 +619,14 @@ const batchSchema = z.discriminatedUnion('action', [
   z.object({
     action: z.literal('restore'),
     snapshot: z.object({
-      rows: z.array(snapshotRow).max(MAX_BATCH * 50),
-      partners: z.array(snapshotRow.extend({ reconciled: z.number().int() })).max(MAX_BATCH),
-      occurrences: z.array(snapshotOccurrence).max(MAX_BATCH * 50),
+      rows: z.array(snapshotRow).max(MAX_SNAPSHOT_ROWS),
+      partners: z
+        .array(snapshotRow.extend({ reconciled: z.number().int() }))
+        .max(MAX_SNAPSHOT_PARTNERS),
+      occurrences: z.array(snapshotOccurrence).max(MAX_SNAPSHOT_ROWS),
+      accounts: z
+        .array(z.object({ id, currency: z.string().length(3).nullable() }))
+        .max(MAX_SNAPSHOT_ROWS),
     }),
   }),
 ]);

@@ -149,7 +149,8 @@ export const importConfirm = (accountId: string, rows: ImportRow[]) =>
 // transaction, answered per row with what was done and what was skipped, and why.
 
 /** Why the server left a transaction alone */
-export type BatchSkipReason = 'not_found' | 'reconciled' | 'split' | 'transfer' | 'exists';
+export type BatchSkipReason =
+  'not_found' | 'reconciled' | 'split' | 'transfer' | 'exists' | 'currency_changed';
 export interface BatchSkipped {
   id: string;
   reason: BatchSkipReason;
@@ -167,6 +168,7 @@ export interface DeletedSnapshot {
   rows: unknown[];
   partners: unknown[];
   occurrences: unknown[];
+  accounts: unknown[];
 }
 
 export interface BatchDeleteResult {
