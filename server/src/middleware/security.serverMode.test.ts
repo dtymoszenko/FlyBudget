@@ -16,6 +16,8 @@ beforeAll(async () => {
   const app = express();
   app.use(hostGuard, originGuard);
   app.all('/api/thing', (_req, res) => res.json({ ok: true }));
+  // Stands in for the client's pages (index.html and its routes)
+  app.all(['/', '/transactions'], (_req, res) => res.send('page'));
   server = await new Promise((r) => {
     const s = app.listen(0, '127.0.0.1', () => r(s));
   });
@@ -23,10 +25,15 @@ beforeAll(async () => {
 });
 afterAll(() => server.close());
 
-function request(host: string, headers: Record<string, string> = {}, method = 'GET') {
+function request(
+  host: string,
+  headers: Record<string, string> = {},
+  method = 'GET',
+  path = '/api/thing',
+) {
   return new Promise<number>((resolve, reject) => {
     const req = http.request(
-      { host: '127.0.0.1', port, method, path: '/api/thing', headers: { host, ...headers } },
+      { host: '127.0.0.1', port, method, path, headers: { host, ...headers } },
       (res) => {
         res.resume();
         resolve(res.statusCode ?? 0);
@@ -76,5 +83,29 @@ describe('request guards in server mode', () => {
       );
       expect(status, origin).toBe(403);
     }
+  });
+
+  it('opens the app from a link or a home-screen shortcut on another site', async () => {
+    for (const site of ['cross-site', 'same-site']) {
+      for (const path of ['/', '/transactions']) {
+        const status = await request(
+          'budget.example.com',
+          { 'sec-fetch-site': site, 'sec-fetch-mode': 'navigate' },
+          'GET',
+          path,
+        );
+        expect(status, `${site} ${path}`).toBe(200);
+      }
+    }
+  });
+
+  it('still rejects cross-site API calls and form posts, even as navigations', async () => {
+    const navigate = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'navigate' };
+    for (const path of ['/api/thing', '/API/thing', '/api']) {
+      expect(await request('budget.example.com', navigate, 'GET', path), path).toBe(403);
+    }
+    expect(await request('budget.example.com', navigate, 'POST', '/')).toBe(403);
+    const embedded = { 'sec-fetch-site': 'cross-site', 'sec-fetch-mode': 'no-cors' };
+    expect(await request('budget.example.com', embedded, 'GET', '/')).toBe(403);
   });
 });
