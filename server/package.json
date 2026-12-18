@@ -13,7 +13,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "better-sqlite3": "^13.0.3",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.6",
     "date-fns": "^4.4.0",
     "drizzle-orm": "^0.45.4",
