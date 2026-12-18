@@ -110,14 +110,53 @@ function loadDismissed(): Set<string> {
   );
 }
 
+type PairRow = Pick<
+  TransactionRow,
+  | 'accountId'
+  | 'amount'
+  | 'reconciled'
+  | 'isParent'
+  | 'parentTransactionId'
+  | 'isAdjustment'
+  | 'transferTransactionId'
+>;
+
 /** Why `row` can't be one side of a transfer, or null if it can */
-function ineligibleReason(row: TransactionRow): string | null {
-  if (row.reconciled === 1) return 'Reconciled transactions are locked';
+function ineligibleReason(row: PairRow): string | null {
   if (row.transferTransactionId) return 'This is already a transfer';
+  return unlinkableReason(row);
+}
+
+/** Why `row` can't be one side of a transfer whatever it's linked to now (pure) */
+function unlinkableReason(row: PairRow): string | null {
+  if (row.reconciled === 1) return 'Reconciled transactions are locked';
   if (row.isParent === 1 || row.parentTransactionId)
     return "A split transaction can't be a transfer";
   if (row.isAdjustment === 1) return "A balance correction can't be a transfer";
   if (row.amount === 0) return 'A transfer needs an amount';
+  return null;
+}
+
+/**
+ * Why `a` and `b` can't be the two sides of one transfer, or null if they can (pure: the
+ * caller gives each account's currency). Between currencies only the direction has to match;
+ * in one currency the amounts must be equal and opposite. Doesn't look at existing links.
+ */
+export function pairProblem(
+  a: PairRow,
+  b: PairRow,
+  currencyOf: (accountId: string) => string | null,
+): string | null {
+  const reason = unlinkableReason(a) ?? unlinkableReason(b);
+  if (reason) return reason;
+  if (a.accountId === b.accountId) return 'Choose two different accounts';
+  if (currencyOf(a.accountId) !== currencyOf(b.accountId)) {
+    if (Math.sign(a.amount) === Math.sign(b.amount)) {
+      return 'One side of a transfer must leave an account and the other arrive';
+    }
+  } else if (a.amount !== -b.amount) {
+    return 'The two sides of a transfer must be the same amount, in and out';
+  }
   return null;
 }
 
@@ -199,17 +238,11 @@ function linkRows(id: string, otherId: string): LinkResult {
     const reason = ineligibleReason(row);
     if (reason) throw new TransferError(reason, row.reconciled === 1 ? 403 : 400);
   }
-  if (a.accountId === b.accountId) throw new TransferError('Choose two different accounts');
   // Between currencies, what left and what arrived are different numbers: only the direction
   // has to match
   const ctx = currencyContext();
-  if (accountCurrency(a.accountId, ctx) !== accountCurrency(b.accountId, ctx)) {
-    if (Math.sign(a.amount) === Math.sign(b.amount)) {
-      throw new TransferError('One side of a transfer must leave an account and the other arrive');
-    }
-  } else if (a.amount !== -b.amount) {
-    throw new TransferError('The two sides of a transfer must be the same amount, in and out');
-  }
+  const problem = pairProblem(a, b, (accountId) => accountCurrency(accountId, ctx));
+  if (problem) throw new TransferError(problem);
   const accountA = getOpenAccount(a.accountId);
   const accountB = getOpenAccount(b.accountId);
 

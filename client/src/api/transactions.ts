@@ -144,3 +144,46 @@ export const importConfirm = (accountId: string, rows: ImportRow[]) =>
     method: 'POST',
     body: JSON.stringify({ accountId, rows }),
   });
+
+// Group actions on many transactions (POST /transactions/batch): one request and one database
+// transaction, answered per row with what was done and what was skipped, and why.
+
+/** Why the server left a transaction alone */
+export type BatchSkipReason =
+  'not_found' | 'reconciled' | 'split' | 'transfer' | 'exists' | 'currency_changed';
+export interface BatchSkipped {
+  id: string;
+  reason: BatchSkipReason;
+}
+
+export interface BatchSetCategoryResult {
+  updated: string[];
+  skipped: BatchSkipped[];
+  /** Each updated transaction's previous category: what undo sends back */
+  before: { id: string; categoryId: string | null }[];
+}
+
+/** What a batch delete took away (rows as stored), sent back as is to undo it */
+export interface DeletedSnapshot {
+  rows: unknown[];
+  partners: unknown[];
+  occurrences: unknown[];
+  accounts: unknown[];
+}
+
+export interface BatchDeleteResult {
+  deleted: string[];
+  skipped: BatchSkipped[];
+  snapshot: DeletedSnapshot;
+}
+
+const batch = <T>(body: unknown) =>
+  apiFetch<T>('/transactions/batch', { method: 'POST', body: JSON.stringify(body) });
+
+export const batchSetCategory = (items: { id: string; categoryId: string | null }[]) =>
+  batch<BatchSetCategoryResult>({ action: 'setCategory', items });
+
+export const batchDelete = (ids: string[]) => batch<BatchDeleteResult>({ action: 'delete', ids });
+
+export const batchRestore = (snapshot: DeletedSnapshot) =>
+  batch<{ restored: string[]; skipped: BatchSkipped[] }>({ action: 'restore', snapshot });

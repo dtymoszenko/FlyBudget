@@ -341,6 +341,8 @@ async function take(browser: Browser, shot: Shot) {
     isMobile: shot.phone,
     hasTouch: shot.phone,
     colorScheme: shot.dark ? 'dark' : 'light',
+    // The demo budget is in US dollars: dates too, whatever the machine taking them uses
+    locale: 'en-US',
   });
   try {
     const page = await context.newPage();
