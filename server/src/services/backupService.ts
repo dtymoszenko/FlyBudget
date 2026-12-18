@@ -21,6 +21,8 @@ import {
   schedules,
   simplefinAccountMappings,
   enableBankingAccountMappings,
+  tickerPrices,
+  trades,
   transactions,
   transferMatchDismissals,
 } from '../db/schema.js';
@@ -35,18 +37,20 @@ import { fillMissingMainAmounts, ratesChanged } from './mainAmountService.js';
 // this installation.
 
 export const BACKUP_FORMAT = 'flybudget-backup';
-export const BACKUP_VERSION = 3;
+export const BACKUP_VERSION = 4;
 
 /** Every table in a backup, parents before the tables that reference them. */
 const TABLES = {
   budgetSettings,
   exchangeRates,
+  tickerPrices,
   accounts,
   categoryGroups,
   categories,
   payees,
   schedules,
   transactions,
+  trades,
   scheduleOccurrences,
   scheduleMatchDismissals,
   transferMatchDismissals,
@@ -75,7 +79,7 @@ export function createBackup() {
   return data;
 }
 
-export class InvalidBackupError extends Error {}
+export class InvalidBackupError extends Error { }
 
 type Row = Record<string, unknown>;
 
