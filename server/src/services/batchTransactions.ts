@@ -193,7 +193,7 @@ export function deleteMany(ids: string[]) {
     rows.length > MAX_SNAPSHOT_ROWS ||
     occurrences.length > MAX_SNAPSHOT_ROWS ||
     partners.length > MAX_SNAPSHOT_PARTNERS ||
-    Buffer.byteLength(JSON.stringify(snapshot)) > MAX_SNAPSHOT_BYTES
+    new TextEncoder().encode(JSON.stringify(snapshot)).length > MAX_SNAPSHOT_BYTES
   ) {
     throw new BatchError(413, 'Too many transactions to delete at once. Delete fewer at a time.');
   }
