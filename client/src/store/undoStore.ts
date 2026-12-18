@@ -2,9 +2,13 @@ import { create } from 'zustand';
 
 export interface UndoCommand {
   description: string;
-  undo: () => Promise<void>;
-  redo: () => Promise<void>;
+  /** May answer with a note for the toast, e.g. what couldn't be undone and why */
+  undo: () => Promise<void | string>;
+  redo: () => Promise<void | string>;
 }
+
+const withNote = (description: string, note: void | string) =>
+  note ? `${description}. ${note}` : description;
 
 const MAX_STACK = 50;
 
@@ -41,10 +45,10 @@ export const useUndoStore = create<UndoState & UndoActions>((set, get) => ({
     if (!cmd) return;
     set({ undoStack: undoStack.slice(0, -1) });
     try {
-      await cmd.undo();
+      const note = await cmd.undo();
       set({
         redoStack: [...redoStack, cmd],
-        toastMessage: cmd.description,
+        toastMessage: withNote(cmd.description, note),
         toastAction: 'undo',
       });
     } catch {
@@ -58,10 +62,10 @@ export const useUndoStore = create<UndoState & UndoActions>((set, get) => ({
     if (!cmd) return;
     set({ redoStack: redoStack.slice(0, -1) });
     try {
-      await cmd.redo();
+      const note = await cmd.redo();
       set({
         undoStack: [...undoStack, cmd],
-        toastMessage: cmd.description,
+        toastMessage: withNote(cmd.description, note),
         toastAction: 'redo',
       });
     } catch {

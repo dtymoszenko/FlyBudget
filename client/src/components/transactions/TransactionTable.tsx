@@ -1,7 +1,20 @@
 import { useState, useMemo, useEffect, useRef, useCallback } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
 import { createPortal } from 'react-dom';
-import { Plus, Receipt, SearchX, Upload, Link2 } from 'lucide-react';
-import { useTransactions } from '../../hooks/useTransactions';
+import { Plus, Receipt, SearchX, Upload, Link2, ChevronDown } from 'lucide-react';
+import { useTransactions, useBatchDelete, useBatchSetCategory } from '../../hooks/useTransactions';
+import { useCanSave } from '../../hooks/useConnection';
+import { useUndoStore, type UndoCommand } from '../../store/undoStore';
+import { ApiError } from '../../api/client';
+import {
+  batchSummary,
+  CHECKBOX_CLASS,
+  clickSelection,
+  countTransactions,
+  keepShown,
+  MAX_BATCH_SIZE,
+  selectAllState,
+} from '../../utils/selection';
 import { useCategories } from '../../hooks/useCategories';
 import { usePayees } from '../../hooks/usePayees';
 import { useAccounts } from '../../hooks/useAccounts';
@@ -11,6 +24,9 @@ import { TransactionRow } from './TransactionRow';
 import { TransactionCard } from './TransactionCard';
 import { WaitingTransactions } from './WaitingTransactions';
 import { TransferSuggestions } from './TransferSuggestions';
+import { EditCategoryModal } from './EditCategoryModal';
+import { DeleteTransactionsModal } from './DeleteTransactionsModal';
+import RowMenu, { type RowMenuItem } from '../ui/RowMenu';
 import { Modal } from '../ui/Modal';
 import { useIsPhone } from '../../hooks/useIsPhone';
 import { TransactionDetailPanel } from './TransactionDetailPanel';
@@ -68,6 +84,24 @@ export function TransactionTable({
   const [showAdd, setShowAdd] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
+  // Ticked rows for group actions, and the row the next shift-click ranges from
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set<string>());
+  const [anchorId, setAnchorId] = useState<string | null>(null);
+  const [showEditCategoryModal, setShowEditCategoryModal] = useState(false);
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [actionResult, setActionResult] = useState<{
+    message: string;
+    tone: 'done' | 'error';
+    /** The undo entry the action added: Undo is offered while it's still the latest one */
+    command: UndoCommand | null;
+  } | null>(null);
+
+  const batchSetCategory = useBatchSetCategory();
+  const batchDelete = useBatchDelete();
+  const canSave = useCanSave();
+  const undo = useUndoStore((st) => st.undo);
+  const latestUndo = useUndoStore((st) => st.undoStack[st.undoStack.length - 1] ?? null);
+  const queryClient = useQueryClient();
 
   const showAccountCol = !accountId;
 
@@ -227,6 +261,120 @@ export function TransactionTable({
   }, [groupedByDate, shownRows]);
   const hiddenRows = transactions.length - visibleGroups.reduce((sum, g) => sum + g.txs.length, 0);
 
+  // Group actions work on the rows drawn on screen (not on phones): a row that a filter, the
+  // search or "Show more" hides is unselected at once, so it's never changed unseen
+  const shownIds = useMemo(
+    () => (isPhone ? [] : visibleGroups.flatMap((g) => g.txs.map((t) => t.id))),
+    [visibleGroups, isPhone],
+  );
+  const shownSet = useMemo(() => new Set(shownIds), [shownIds]);
+  // While another search or period loads, the list is empty for a moment: that hides nothing
+  const selection = isLoading ? selectedIds : keepShown(selectedIds, shownSet);
+  useEffect(() => {
+    if (isLoading) return;
+    // Forget hidden rows too, so they don't come back ticked when shown again
+    setSelectedIds((prev) => keepShown(prev, shownSet));
+    setAnchorId((prev) => (prev && shownSet.has(prev) ? prev : null));
+  }, [shownSet, isLoading]);
+  const allState = selectAllState(selection, shownIds);
+  const busy = batchSetCategory.isPending || batchDelete.isPending;
+
+  function handleCheck(txId: string, shift: boolean) {
+    setSelectedIds(clickSelection(selection, shownIds, anchorId, txId, shift));
+    setAnchorId(txId);
+  }
+  function toggleAll() {
+    setSelectedIds(allState === 'all' ? new Set<string>() : new Set(shownIds));
+    setAnchorId(null);
+  }
+  function clearSelection() {
+    setSelectedIds(new Set<string>());
+    setAnchorId(null);
+  }
+
+  // The result of the last group action, until the next one or 8 seconds
+  useEffect(() => {
+    if (!actionResult) return;
+    const t = setTimeout(() => setActionResult(null), 8000);
+    return () => clearTimeout(t);
+  }, [actionResult]);
+
+  /** Runs on the rows ticked when it starts; rows ticked meanwhile stay ticked */
+  async function runBatch(
+    action: (ids: string[]) => Promise<{ message: string; command: UndoCommand | null }>,
+  ) {
+    const ids = [...selection];
+    // Nothing to send, or more than one request takes (the server would refuse it)
+    if (ids.length === 0 || ids.length > MAX_BATCH_SIZE) return;
+    setActionResult(null);
+    try {
+      const { message, command } = await action(ids);
+      setSelectedIds((prev) => {
+        const next = new Set(prev);
+        for (const id of ids) next.delete(id);
+        return next;
+      });
+      setActionResult({ message, tone: 'done', command });
+    } catch (e) {
+      // The server answered with an error: the batch ran in one database transaction, so
+      // nothing changed. Otherwise the answer was lost and the batch may have run anyway.
+      if (e instanceof ApiError) {
+        setActionResult({
+          message: `Nothing was changed: ${e.message}`,
+          tone: 'error',
+          command: null,
+        });
+        return;
+      }
+      for (const key of [
+        'transactions',
+        'accounts',
+        'schedules',
+        'schedule-occurrences',
+        'schedule-summary',
+        'match-suggestions',
+      ]) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
+      setActionResult({
+        message:
+          "FlyBudget didn't answer, so it isn't known whether this was done. Check the list before trying again.",
+        tone: 'error',
+        command: null,
+      });
+    }
+  }
+
+  const handleBatchEditCategory = (categoryId: string | null) =>
+    runBatch(async (ids) => {
+      const result = await batchSetCategory.mutateAsync({ ids, categoryId });
+      const n = result.updated.length;
+      const done = categoryId
+        ? `${countTransactions(n)} moved to ${categoryMap.get(categoryId)?.name ?? 'the category'}`
+        : `${countTransactions(n)} uncategorized`;
+      return { message: batchSummary(done, result.skipped), command: result.command };
+    });
+
+  const handleBatchDelete = () =>
+    runBatch(async (ids) => {
+      const result = await batchDelete.mutateAsync(ids);
+      return {
+        message: batchSummary(
+          `Deleted ${countTransactions(result.deleted.length)}`,
+          result.skipped,
+        ),
+        command: result.command,
+      };
+    });
+
+  const groupActionItems: RowMenuItem[] = [
+    { label: 'Edit category', onClick: () => setShowEditCategoryModal(true) },
+    { label: 'Clear selection', onClick: clearSelection, divider: true },
+    { label: 'Delete', danger: true, onClick: () => setShowDeleteModal(true) },
+  ];
+  const tooMany = selection.size > MAX_BATCH_SIZE;
+  const groupActionsDisabled = selection.size === 0 || tooMany || busy || !canSave || isLoading;
+
   function handleCreate(data: CreateTransactionData) {
     if (data.categoryId?.startsWith('transfer:') && accountId) {
       const otherId = data.categoryId.slice('transfer:'.length);
@@ -263,28 +411,93 @@ export function TransactionTable({
         externalRange={from && to ? `${formatDay(from)} – ${formatDay(to)}` : undefined}
       />
       <div className="px-4 py-2 border-b border-border-light bg-surface flex flex-wrap gap-2 justify-between items-center">
-        <span className="text-xs text-text-tertiary">{transactions.length} transactions</span>
-        {accountId && (
-          <div className="flex items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => setShowImport(true)}>
-              <Upload size={13} /> Import CSV
-            </Button>
-            <Button
-              size="sm"
-              disabled={!newTx.allowed}
-              title={
-                !newTx.allowed
-                  ? 'Saving is paused until FlyBudget reconnects'
-                  : newTx.onDevice
-                    ? 'Saved on this device and sent when FlyBudget reconnects'
-                    : undefined
-              }
-              onClick={startAdd}
-            >
-              <Plus size={13} /> Add Transaction
-            </Button>
+        <div className="flex items-center gap-3 min-w-0">
+          {!isPhone && shownIds.length > 0 && (
+            <SelectAllCheckbox
+              state={allState}
+              count={shownIds.length}
+              disabled={busy}
+              onToggle={toggleAll}
+            />
+          )}
+          <span className="text-xs text-text-tertiary">
+            {transactions.length} transactions
+            {selection.size > 0 && ` · ${selection.size} selected`}
+            {tooMany && ` (at most ${MAX_BATCH_SIZE.toLocaleString()} at a time)`}
+          </span>
+          {busy && <span className="text-xs text-text-tertiary">Working…</span>}
+          <div role="status" aria-live="polite" className="contents">
+            {actionResult && (
+              <span
+                className={`flex items-center gap-2 text-xs font-medium px-2.5 py-1 rounded-md border ${
+                  actionResult.tone === 'error'
+                    ? 'text-negative bg-negative-subtle border-negative/30'
+                    : 'text-brand-700 bg-brand-50 border-brand-200'
+                }`}
+              >
+                {actionResult.message}
+                {actionResult.command && actionResult.command === latestUndo && (
+                  <button
+                    className="underline cursor-pointer hover:text-brand-800"
+                    onClick={() => {
+                      const { command } = actionResult;
+                      setActionResult(null);
+                      // Only this action's entry: another change may have been made since
+                      const stack = useUndoStore.getState().undoStack;
+                      if (stack[stack.length - 1] === command) void undo();
+                    }}
+                  >
+                    Undo
+                  </button>
+                )}
+              </span>
+            )}
           </div>
-        )}
+        </div>
+        <div className="flex items-center gap-2">
+          {!isPhone && (
+            <RowMenu
+              label={`Group actions (${selection.size} selected)`}
+              items={groupActionItems}
+              disabled={groupActionsDisabled}
+              title={
+                !canSave
+                  ? 'Group actions are paused until FlyBudget reconnects'
+                  : tooMany
+                    ? `Group actions work on at most ${MAX_BATCH_SIZE.toLocaleString()} transactions at a time`
+                    : selection.size === 0
+                      ? 'Tick transactions to act on them together'
+                      : undefined
+              }
+              trigger={
+                <span className="flex items-center gap-1.5 text-sm">
+                  Group actions ({selection.size}) <ChevronDown size={14} />
+                </span>
+              }
+            />
+          )}
+          {accountId && (
+            <>
+              <Button variant="secondary" size="sm" onClick={() => setShowImport(true)}>
+                <Upload size={13} /> Import CSV
+              </Button>
+              <Button
+                size="sm"
+                disabled={!newTx.allowed}
+                title={
+                  !newTx.allowed
+                    ? 'Saving is paused until FlyBudget reconnects'
+                    : newTx.onDevice
+                      ? 'Saved on this device and sent when FlyBudget reconnects'
+                      : undefined
+                }
+                onClick={startAdd}
+              >
+                <Plus size={13} /> Add Transaction
+              </Button>
+            </>
+          )}
+        </div>
       </div>
 
       <div className="flex-1 flex overflow-hidden">
@@ -434,6 +647,9 @@ export function TransactionTable({
                         }
                         showAccountCol={showAccountCol}
                         isSelected={detailId === tx.id}
+                        isChecked={selection.has(tx.id)}
+                        onCheck={(shift) => handleCheck(tx.id, shift)}
+                        checkDisabled={busy}
                         onOpenDetail={setDetailId}
                         onFilterCategory={(catId) =>
                           setFilters((f) => ({ ...f, categoryId: catId, datePreset: 'all' }))
@@ -510,6 +726,21 @@ export function TransactionTable({
         />
       )}
 
+      <EditCategoryModal
+        isOpen={showEditCategoryModal}
+        count={selection.size}
+        groups={groups as CategoryGroup[]}
+        onClose={() => setShowEditCategoryModal(false)}
+        onConfirm={handleBatchEditCategory}
+      />
+
+      <DeleteTransactionsModal
+        isOpen={showDeleteModal}
+        count={selection.size}
+        onClose={() => setShowDeleteModal(false)}
+        onConfirm={handleBatchDelete}
+      />
+
       {panelMounted &&
         panelTx &&
         overlay &&
@@ -542,5 +773,37 @@ export function TransactionTable({
           document.body,
         )}
     </div>
+  );
+}
+
+/** Ticks every row shown, or none; shows a dash when only some are ticked */
+function SelectAllCheckbox({
+  state,
+  count,
+  disabled,
+  onToggle,
+}: {
+  state: 'all' | 'some' | 'none';
+  count: number;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  const ref = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (ref.current) ref.current.indeterminate = state === 'some';
+  }, [state]);
+  return (
+    <input
+      ref={ref}
+      type="checkbox"
+      checked={state === 'all'}
+      disabled={disabled}
+      onChange={onToggle}
+      aria-label={
+        state === 'all' ? 'Clear selection' : `Select all ${countTransactions(count)} shown`
+      }
+      title={state === 'all' ? 'Clear selection' : 'Select all shown'}
+      className={CHECKBOX_CLASS}
+    />
   );
 }

@@ -1,5 +1,5 @@
 import http from 'http';
-import { test, expect, open, isoDay } from './fixtures';
+import { test, expect, open, openRow, isoDay } from './fixtures';
 import { DESKTOP_PORT } from '../ports';
 
 // The desktop app's defenses, checked from the outside: only the app's own window
@@ -129,7 +129,7 @@ test.describe('the page', () => {
     await open(page, `/accounts/${checking.id}`);
     const row = page.getByTestId('transaction-row').filter({ hasText: 'Sneaky Store' });
     await expect(row).toContainText(nasty);
-    await row.click();
+    await openRow(row);
     await expect(
       page.getByRole('complementary', { name: 'Transaction details' }).getByRole('textbox', {
         name: 'Notes',
