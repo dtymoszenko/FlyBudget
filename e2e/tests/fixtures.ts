@@ -151,6 +151,12 @@ export const test = base.extend<Fixtures>({
 
 export { expect };
 
+/**
+ * Opens a register row's details by clicking its own padding: the middle of a row holds
+ * controls (the payee's filter arrow, the category picker) that do something else.
+ */
+export const openRow = (row: Locator) => row.click({ position: { x: 6, y: 6 } });
+
 /** Today and nearby days as yyyy-MM-dd, in the browser's time zone setting */
 export function isoDay(offsetDays = 0) {
   const d = new Date();

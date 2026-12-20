@@ -7,7 +7,7 @@
 
 # ---- Build: compile the client and bundle the server (runs on the build machine's
 # own architecture; the output is plain JS/HTML, so it works on every platform) ----
-FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9 AS build
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8 AS build
 
 WORKDIR /src
 
@@ -41,7 +41,7 @@ RUN mkdir -p dist/node_modules \
       -regex '.*/(darwin|win32|linuxmusl)-[^/]*' -delete
 
 # ---- Runtime ----
-FROM node:24-bookworm-slim@sha256:01d566e8d94d8c619591d78652babfccd3c6992a3dffa9ed5ab39e11cf6c70e9
+FROM node:24-bookworm-slim@sha256:115c0283a4266dd3efe6c0cd3841738842d8fd66fb8b4fd2eebbaee2ff7d27b8
 
 # tini runs as PID 1 so `docker stop` shuts the server down cleanly. The server
 # only needs `node`, so drop the package managers bundled with the base image

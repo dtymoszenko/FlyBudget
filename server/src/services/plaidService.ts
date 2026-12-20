@@ -1,4 +1,4 @@
-import { Configuration, PlaidApi, PlaidEnvironments, Products, CountryCode } from 'plaid';
+import { Configuration, PlaidApi, PlaidEnvironments, Products, CountryCode } from 'plaid/legacy';
 import { db } from '../db/index.js';
 import { plaidConfig } from '../db/schema.js';
 import type { AccountType } from '../utils/accountTypes.js';

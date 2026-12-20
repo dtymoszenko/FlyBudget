@@ -1,5 +1,14 @@
 import type { Page } from '@playwright/test';
-import { test, expect, open, isoDay, otherDayThisMonth, typeAmount, type Api } from './fixtures';
+import {
+  test,
+  expect,
+  open,
+  openRow,
+  isoDay,
+  otherDayThisMonth,
+  typeAmount,
+  type Api,
+} from './fixtures';
 
 // Entering and editing transactions in an account register, checking both what the
 // page shows and what the server stored.
@@ -209,7 +218,7 @@ test.describe('account register', () => {
       await route.continue();
     });
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Streamflix').click();
+    await openRow(row(page, 'Streamflix'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
 
     await panel.getByRole('textbox', { name: 'Notes' }).fill('family plan');
@@ -249,7 +258,7 @@ test.describe('account register', () => {
       await route.continue();
     });
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Streamflix').click();
+    await openRow(row(page, 'Streamflix'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
     const notes = panel.getByRole('textbox', { name: 'Notes' });
 
@@ -286,7 +295,7 @@ test.describe('account register', () => {
       await route.continue();
     });
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Streamflix').click();
+    await openRow(row(page, 'Streamflix'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
     const pickStreaming = async () => {
       await panel.getByRole('button', { name: 'Uncategorized' }).click();
@@ -324,7 +333,7 @@ test.describe('account register', () => {
     );
     await page.route('**/api/health', (route) => route.abort());
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Streamflix').click();
+    await openRow(row(page, 'Streamflix'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
 
     await panel.getByRole('textbox', { name: 'Notes' }).fill('family plan');
@@ -342,7 +351,7 @@ test.describe('account register', () => {
       payeeName: 'Oops Store',
     });
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Oops Store').click();
+    await openRow(row(page, 'Oops Store'));
     await page.getByRole('button', { name: 'Delete Transaction' }).click();
     await page.getByRole('dialog').getByRole('button', { name: 'Delete' }).click();
     await expect(page.getByText('No transactions yet')).toBeVisible();
@@ -481,7 +490,7 @@ test.describe('transfers between existing transactions (#89)', () => {
       { date: isoDay(), amount: -25_000, payeeName: 'ONLINE TRANSFER 0042' },
     ]);
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'ONLINE TRANSFER 0042').click();
+    await openRow(row(page, 'ONLINE TRANSFER 0042'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
 
     await panel.getByRole('button', { name: 'Uncategorized' }).click();
@@ -674,7 +683,7 @@ test.describe('splitting', () => {
       categoryId: (await api.category('Groceries')).id,
     });
     await open(page, `/accounts/${checking.id}`);
-    await row(page, 'Big Box Store').click();
+    await openRow(row(page, 'Big Box Store'));
     const panel = page.getByRole('complementary', { name: 'Transaction details' });
     await panel.getByRole('button', { name: 'Split' }).click();
 
@@ -749,4 +758,17 @@ test.describe('splitting', () => {
     const parts = parent.children.map((c: { amount: number }) => c.amount);
     expect(parts.sort((a: number, b: number) => a - b)).toEqual([-7_000, -3_000]);
   });
+});
+
+test('works out arithmetic typed into an amount (#189)', async ({ page, api }) => {
+  const { checking } = await setup(api);
+  await open(page, `/accounts/${checking.id}`);
+  await fillNewTransaction(page, { payee: 'Three Coffees', outflow: '3*4.25+1.5' });
+  await newForm(page).getByRole('button', { name: 'Save' }).click();
+  await expect.poll(async () => api.balance(checking.id)).toBe(100_000 - 1_425);
+
+  // The column decides the direction, whatever sign the sum comes out with
+  await fillNewTransaction(page, { payee: 'Refund', inflow: '50-60' });
+  await newForm(page).getByRole('button', { name: 'Save' }).click();
+  await expect.poll(async () => api.balance(checking.id)).toBe(100_000 - 1_425 + 1_000);
 });
