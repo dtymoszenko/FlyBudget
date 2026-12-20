@@ -4,6 +4,8 @@ import type { ImportSettings } from '../utils/csv';
 
 export const getAccounts = () => apiFetch<Account[]>('/accounts');
 
+export const getClosedAccounts = () => apiFetch<Account[]>('/accounts?closed=true');
+
 export const createAccount = (data: {
   name: string;
   type: AccountType;

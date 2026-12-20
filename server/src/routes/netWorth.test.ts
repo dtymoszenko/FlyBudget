@@ -101,3 +101,24 @@ it('leaves closed accounts out of net worth, and counts them again when reopened
   expect(open.map((a: { id: string }) => a.id)).toContain(account.id);
   expect(await netWorth()).toBe(before + 25_000);
 });
+
+it('lists closed accounts on their own, so their transactions can still name them', async () => {
+  const ids = async (path: string) =>
+    ((await send('GET', path)) as { id: string }[]).map((a) => a.id);
+  const kept = await send('POST', '/accounts', { name: 'Everyday', type: 'checking' });
+  const old = await send('POST', '/accounts', { name: 'Old bank', type: 'checking' });
+
+  await fetch(`${base}/accounts/${old.id}`, { method: 'DELETE' });
+  expect(await ids('/accounts')).toContain(kept.id);
+  expect(await ids('/accounts')).not.toContain(old.id);
+  const closed = await send('GET', '/accounts?closed=true');
+  expect(closed.map((a: { id: string }) => a.id)).not.toContain(kept.id);
+  const entry = closed.find((a: { id: string }) => a.id === old.id);
+  expect(entry).toMatchObject({ name: 'Old bank', type: 'checking' });
+  expect(entry.closedAt).toEqual(expect.any(String));
+
+  // Reopened, it's an open account again
+  await send('PUT', `/accounts/${old.id}`, { closedAt: null });
+  expect(await ids('/accounts?closed=true')).not.toContain(old.id);
+  expect(await ids('/accounts')).toContain(old.id);
+});

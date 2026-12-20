@@ -403,6 +403,22 @@ test.describe('account register', () => {
     await expect(page.getByRole('button', { name: 'B-Bank', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Go to Rainy Day Savings' })).toBeVisible();
   });
+
+  test("a closed account's transactions still show its name", async ({ page, api }) => {
+    await setup(api);
+    const old = await api.createAccount('Old Bank');
+    await api.createTransaction({
+      accountId: old.id,
+      date: isoDay(),
+      amount: -1,
+      payeeName: 'C-Cafe',
+    });
+    await api.call('DELETE', `/accounts/${old.id}`);
+    await open(page, '/transactions');
+    await expect(row(page, 'C-Cafe')).toContainText('Old Bank (closed)');
+    // It has no page to go to
+    await expect(row(page, 'C-Cafe').getByRole('button', { name: /^Go to/ })).toHaveCount(0);
+  });
 });
 
 test('the Add transaction dialog makes transfers too', async ({ page, api }) => {

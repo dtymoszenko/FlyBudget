@@ -10,6 +10,14 @@ export function useAccounts() {
   });
 }
 
+/** Closed accounts, for the transactions they leave behind (they aren't in `useAccounts`) */
+export function useClosedAccounts() {
+  return useQuery({
+    queryKey: ['accounts', 'closed'],
+    queryFn: accountsApi.getClosedAccounts,
+  });
+}
+
 export function useCreateAccount() {
   const qc = useQueryClient();
   return useMutation({

@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/index.js';
 import { accounts, transactions } from '../db/schema.js';
-import { and, eq, inArray, isNull, ne, sql } from 'drizzle-orm';
+import { and, eq, inArray, isNotNull, isNull, ne, sql } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
 import { logoSchema } from '../utils/logo.js';
@@ -83,11 +83,13 @@ function withBalance(account: typeof accounts.$inferSelect) {
 
 const storedCurrency = currencyToStore;
 
-accountsRouter.get('/', (_req, res) => {
+// Open accounts; `?closed=true` lists the closed ones instead, so their transactions,
+// which stay in the budget, can still show which account they came from
+accountsRouter.get('/', (req, res) => {
   const rows = db
     .select()
     .from(accounts)
-    .where(isNull(accounts.closedAt))
+    .where(req.query.closed === 'true' ? isNotNull(accounts.closedAt) : isNull(accounts.closedAt))
     .orderBy(accounts.sortOrder)
     .all();
   if (!rows.length) return res.json([]);
