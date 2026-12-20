@@ -83,13 +83,30 @@ function withBalance(account: typeof accounts.$inferSelect) {
 
 const storedCurrency = currencyToStore;
 
-// Open accounts; `?closed=true` lists the closed ones instead, so their transactions,
-// which stay in the budget, can still show which account they came from
 accountsRouter.get('/', (req, res) => {
+  // `?closed=true`: the closed accounts instead, only what their transactions (which stay
+  // in the budget) need to show which account they came from. No balances or settings.
+  if (req.query.closed === 'true') {
+    const closed = db
+      .select({
+        id: accounts.id,
+        name: accounts.name,
+        type: accounts.type,
+        logo: accounts.logo,
+        currency: accounts.currency,
+        closedAt: accounts.closedAt,
+      })
+      .from(accounts)
+      .where(isNotNull(accounts.closedAt))
+      .orderBy(accounts.sortOrder)
+      .all();
+    return res.json(closed);
+  }
+
   const rows = db
     .select()
     .from(accounts)
-    .where(req.query.closed === 'true' ? isNotNull(accounts.closedAt) : isNull(accounts.closedAt))
+    .where(isNull(accounts.closedAt))
     .orderBy(accounts.sortOrder)
     .all();
   if (!rows.length) return res.json([]);
