@@ -17,7 +17,7 @@ import {
 } from '../../utils/selection';
 import { useCategories } from '../../hooks/useCategories';
 import { usePayees } from '../../hooks/usePayees';
-import { useAccounts } from '../../hooks/useAccounts';
+import { useAccounts, useClosedAccounts } from '../../hooks/useAccounts';
 import { TransactionFilters, DEFAULT_FILTERS, filtersToParams } from './TransactionFilters';
 import { TransactionFormRow } from './TransactionFormRow';
 import { TransactionRow } from './TransactionRow';
@@ -148,6 +148,7 @@ export function TransactionTable({
   const { data: groups = [] } = useCategories();
   const { data: payees = [] } = usePayees();
   const { data: accounts = [] } = useAccounts();
+  const { data: closedAccounts = [] } = useClosedAccounts();
 
   const newTx = useAddTransaction();
   const startAdd = () => {
@@ -171,9 +172,21 @@ export function TransactionTable({
   // Offered as "Transfer: name" when categorizing a transaction
   const transferAccounts = useMemo(() => accounts.filter((a) => !a.closedAt), [accounts]);
 
+  // Closed accounts too: their transactions stay, and still say which account they came from
   const accountInfoMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, { name: a.name, type: a.type, logo: a.logo }])),
-    [accounts],
+    () =>
+      new Map(
+        [...closedAccounts, ...accounts].map((a) => [
+          a.id,
+          {
+            name: a.closedAt ? `${a.name} (closed)` : a.name,
+            type: a.type,
+            logo: a.logo,
+            closed: !!a.closedAt,
+          },
+        ]),
+      ),
+    [accounts, closedAccounts],
   );
 
   const selectedTx = useMemo(
@@ -645,6 +658,7 @@ export function TransactionTable({
                         accountLogo={
                           showAccountCol ? accountInfoMap.get(tx.accountId)?.logo : undefined
                         }
+                        accountClosed={accountInfoMap.get(tx.accountId)?.closed}
                         showAccountCol={showAccountCol}
                         isSelected={detailId === tx.id}
                         isChecked={selection.has(tx.id)}

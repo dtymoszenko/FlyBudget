@@ -4,6 +4,14 @@ import type { ImportSettings } from '../utils/csv';
 
 export const getAccounts = () => apiFetch<Account[]>('/accounts');
 
+/** A closed account, as much as its transactions need: no balance or settings */
+export type ClosedAccount = Pick<Account, 'id' | 'name' | 'type' | 'logo' | 'closedAt'> & {
+  /** ISO 4217; null = the budget's */
+  currency: string | null;
+};
+
+export const getClosedAccounts = () => apiFetch<ClosedAccount[]>('/accounts?closed=true');
+
 export const createAccount = (data: {
   name: string;
   type: AccountType;
