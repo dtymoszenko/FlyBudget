@@ -1296,6 +1296,48 @@ export function buildDemoBudget(today: Date): DemoBudget {
     amount: 44_505,
     notes: 'Sell 2 AAPL @ $225.00',
   });
+  // Past position bought and fully sold (0 shares remaining in current holdings)
+  addTrade({
+    mi: 2,
+    day: 15,
+    tradeType: 'buy',
+    symbol: 'MSFT',
+    assetType: 'Stock',
+    quantity: '4',
+    price: 41_000,
+    amount: -164_000,
+    notes: 'Buy 4 MSFT @ $410.00',
+  });
+  addTrade({
+    mi: 8,
+    day: 22,
+    tradeType: 'sell',
+    symbol: 'MSFT',
+    assetType: 'Stock',
+    quantity: '4',
+    price: 44_500,
+    amount: 178_000,
+    notes: 'Sell 4 MSFT @ $445.00',
+  });
+
+  // Dividends paid into brokerage cash
+  for (const [mi, day, amount, notes] of [
+    [5, 28, 4_850, 'Dividend: VTI'],
+    [11, 28, 5_420, 'Dividend: VTI'],
+    [15, 28, 3_180, 'Dividend: VXUS'],
+  ] as const) {
+    const date = dayIn(monthStarts[mi], day);
+    if (date) {
+      add({
+        account: 'brokerage',
+        date,
+        amount,
+        payee: 'pinecone',
+        category: null,
+        notes,
+      });
+    }
+  }
 
   for (const [symbol, price] of [
     ['VTI', 28_540],
