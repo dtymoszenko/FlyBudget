@@ -7,7 +7,7 @@ import type { Server } from 'http';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { nanoid } from 'nanoid';
 import { db } from '../db/index.js';
-import { accounts, categories, categoryGroups, transactions } from '../db/schema.js';
+import { accounts, categories, categoryGroups, trades, transactions } from '../db/schema.js';
 import { dayRange, reportsRouter } from './reports.js';
 
 // yyyy-MM-dd from a UTC day number, independent of the machine's time zone
@@ -262,5 +262,145 @@ describe('report endpoints (property-based)', () => {
     for (const q of ['', 'from=2026-05', 'from=2026-13&to=2026-12', 'from=2026-06&to=2026-05']) {
       expect((await fetch(`${base}/daily-flow?${q}`)).status).toBe(400);
     }
+  });
+
+  it('excludes trades (including split-parent and split-child trades) from income and spending reports', async () => {
+    db.delete(trades).run();
+    db.delete(transactions).run();
+
+    const plainExpenseId = nanoid();
+    const plainIncomeId = nanoid();
+    const tradeBuyId = nanoid();
+    const tradeSellId = nanoid();
+    const parentTradeId = nanoid();
+    const childOfParentTradeId = nanoid();
+    const splitParentId = nanoid();
+    const childTradeId = nanoid();
+    const childRegularId = nanoid();
+
+    db.insert(transactions)
+      .values([
+        {
+          id: plainExpenseId,
+          accountId: accountIds[0],
+          date: '2026-05-05',
+          amount: -2500,
+          categoryId: expenseIds[0],
+        },
+        {
+          id: plainIncomeId,
+          accountId: accountIds[0],
+          date: '2026-05-06',
+          amount: 50000,
+          categoryId: incomeId,
+        },
+        {
+          id: tradeBuyId,
+          accountId: accountIds[0],
+          date: '2026-05-07',
+          amount: -10000,
+          categoryId: expenseIds[0],
+        },
+        {
+          id: tradeSellId,
+          accountId: accountIds[0],
+          date: '2026-05-08',
+          amount: 12000,
+          categoryId: incomeId,
+        },
+        {
+          id: parentTradeId,
+          accountId: accountIds[0],
+          date: '2026-05-09',
+          amount: -4000,
+          isParent: 1,
+        },
+        {
+          id: childOfParentTradeId,
+          accountId: accountIds[0],
+          date: '2026-05-09',
+          amount: -4000,
+          categoryId: expenseIds[0],
+          parentTransactionId: parentTradeId,
+        },
+        {
+          id: splitParentId,
+          accountId: accountIds[0],
+          date: '2026-05-10',
+          amount: -7000,
+          isParent: 1,
+        },
+        {
+          id: childTradeId,
+          accountId: accountIds[0],
+          date: '2026-05-10',
+          amount: -6000,
+          categoryId: expenseIds[0],
+          parentTransactionId: splitParentId,
+        },
+        {
+          id: childRegularId,
+          accountId: accountIds[0],
+          date: '2026-05-10',
+          amount: -1000,
+          categoryId: expenseIds[0],
+          parentTransactionId: splitParentId,
+        },
+      ])
+      .run();
+
+    db.insert(trades)
+      .values([
+        {
+          id: nanoid(),
+          transactionId: tradeBuyId,
+          symbol: 'AAPL',
+          tradeType: 'buy',
+          quantity: '1',
+          price: 10000,
+        },
+        {
+          id: nanoid(),
+          transactionId: tradeSellId,
+          symbol: 'AAPL',
+          tradeType: 'sell',
+          quantity: '1',
+          price: 12000,
+        },
+        {
+          id: nanoid(),
+          transactionId: parentTradeId,
+          symbol: 'MSFT',
+          tradeType: 'buy',
+          quantity: '1',
+          price: 4000,
+        },
+        {
+          id: nanoid(),
+          transactionId: childTradeId,
+          symbol: 'VTI',
+          tradeType: 'buy',
+          quantity: '1',
+          price: 6000,
+        },
+      ])
+      .run();
+
+    const incomeByCategory: { categoryId: string; totalReceived: number }[] = await (
+      await fetch(`${base}/income-by-category?from=2026-05&to=2026-05`)
+    ).json();
+    expect(incomeByCategory).toEqual([
+      expect.objectContaining({ categoryId: incomeId, totalReceived: 50000 }),
+    ]);
+
+    const spendingTrends: { categoryId: string; total: number }[] = await (
+      await fetch(`${base}/spending-trends?category_ids=${expenseIds[0]}&from=2026-05&to=2026-05`)
+    ).json();
+    expect(spendingTrends).toEqual([
+      expect.objectContaining({ categoryId: expenseIds[0], total: 3500 }),
+    ]);
+
+    const [ive] = await (await fetch(`${base}/income-vs-expenses?from=2026-05&to=2026-05`)).json();
+    expect(ive).toMatchObject({ income: 50000, expenses: 3500 });
   });
 });
