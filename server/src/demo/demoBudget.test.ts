@@ -75,6 +75,12 @@ describe('the demo budget (property-based)', () => {
             expect(parts.reduce((s, c) => s + c.amount, 0)).toBe(t.amount);
           }
         }
+        expect(demo.trades.length).toBeGreaterThan(0);
+        for (const tr of demo.trades) {
+          const tx = byId.get(tr.transactionId);
+          expect(tx).toBeDefined();
+          expect(Math.sign(tx!.amount)).toBe(tr.tradeType === 'buy' ? -1 : 1);
+        }
       }),
       { numRuns: 30 },
     );

@@ -16,6 +16,8 @@ import {
   rules,
   scheduleOccurrences,
   schedules,
+  tickerPrices,
+  trades,
   transactions,
 } from '../db/schema.js';
 import { ensureOccurrencesForAll } from '../services/scheduleService.js';
@@ -52,6 +54,8 @@ export function loadDemoBudget(today: Date): void {
     insert(payees, demo.payees);
     insert(schedules, demo.schedules);
     insert(transactions, demo.transactions);
+    insert(trades, demo.trades);
+    insert(tickerPrices, demo.tickerPrices);
     insert(budgetMonths, demo.budgetMonths);
     insert(rules, demo.rules);
     insert(customReports, demo.customReports);
