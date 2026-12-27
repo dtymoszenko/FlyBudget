@@ -41,7 +41,9 @@ budgetRouter.get('/:month', (req, res) => {
       spent: sql<number>`coalesce(sum(${mainAmount}), 0)`,
     })
     .from(transactions)
-    .where(and(gte(transactions.date, from), lte(transactions.date, to), onBudget, isIncomeOrSpending))
+    .where(
+      and(gte(transactions.date, from), lte(transactions.date, to), onBudget, isIncomeOrSpending),
+    )
     .groupBy(transactions.categoryId)
     .all();
 
@@ -291,7 +293,14 @@ budgetRouter.get('/:month/summary', (req, res) => {
     .from(transactions)
     .innerJoin(categories, eq(transactions.categoryId, categories.id))
     .innerJoin(categoryGroups, eq(categories.groupId, categoryGroups.id))
-    .where(and(lt(transactions.date, from), eq(categoryGroups.isIncome, 1), onBudget, isIncomeOrSpending))
+    .where(
+      and(
+        lt(transactions.date, from),
+        eq(categoryGroups.isIncome, 1),
+        onBudget,
+        isIncomeOrSpending,
+      ),
+    )
     .get();
 
   const priorBudgetedRow = db

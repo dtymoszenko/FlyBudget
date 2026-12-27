@@ -79,7 +79,7 @@ export function createBackup() {
   return data;
 }
 
-export class InvalidBackupError extends Error { }
+export class InvalidBackupError extends Error {}
 
 type Row = Record<string, unknown>;
 
