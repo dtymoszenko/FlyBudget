@@ -1345,7 +1345,7 @@ export function buildDemoBudget(today: Date): DemoBudget {
     ['AAPL', 23_250],
   ] as const) {
     result.tickerPrices.push({
-      id: `demo-price-${symbol}-${todayStr}`,
+      id: `api:${todayStr}:${symbol}`,
       symbol,
       date: todayStr,
       price,
