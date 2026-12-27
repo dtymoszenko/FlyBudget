@@ -76,6 +76,7 @@ describe('the demo budget (property-based)', () => {
           }
         }
         expect(demo.trades.length).toBeGreaterThan(0);
+        expect(demo.tickerPrices.length).toBeGreaterThan(0);
         for (const tr of demo.trades) {
           const tx = byId.get(tr.transactionId);
           expect(tx).toBeDefined();

@@ -5,8 +5,10 @@ import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { db } from '../db/index.js';
+import { trades } from '../db/schema.js';
 import { errorHandler } from '../middleware/security.js';
 import { accountsRouter } from './accounts.js';
+import { budgetRouter } from './budget.js';
 import { reportsRouter } from './reports.js';
 import { rulesRouter } from './rules.js';
 import { schedulesRouter } from './schedules.js';
@@ -23,6 +25,7 @@ beforeAll(async () => {
   const app = express();
   app.use(express.json());
   app.use('/api/accounts', accountsRouter);
+  app.use('/api/budget', budgetRouter);
   app.use('/api/reports', reportsRouter);
   app.use('/api/rules', rulesRouter);
   app.use('/api/schedules', schedulesRouter);
@@ -363,5 +366,51 @@ describe('report ranges are validated', () => {
 
   it('transaction paging rejects a negative limit (which SQLite treats as no limit)', async () => {
     expect((await send('GET', '/transactions?limit=-1')).status).toBe(400);
+  });
+
+  it('rejects splitting a trade-linked transaction and excludes trades from budget spent/income', async () => {
+    const { body: acct } = await send('POST', '/accounts', {
+      name: 'OnBudget Trade Test',
+      type: 'checking',
+      startingBalance: 100_000,
+    });
+    const { body: catGroup } = await send('POST', '/budget/groups', { name: 'Test Group' }).catch(
+      () => ({ body: null }),
+    );
+    void catGroup;
+    const { body: tx } = await send('POST', '/transactions', {
+      accountId: acct.id,
+      date: '2026-05-10',
+      amount: -10_000,
+    });
+    db.insert(trades)
+      .values({
+        id: 'tr-guard-1',
+        transactionId: tx.id,
+        tradeType: 'buy',
+        symbol: 'VTI',
+        assetType: 'ETF',
+        quantity: '1',
+        price: 10_000,
+        fee: 0,
+      })
+      .run();
+
+    const splitRes = await send('PUT', `/transactions/${tx.id}/splits`, {
+      parts: [
+        { amount: -5_000, categoryId: null },
+        { amount: -5_000, categoryId: null },
+      ],
+    });
+    expect(splitRes.status).toBe(400);
+
+    const budgetRes = await send('GET', '/budget/2026-05');
+    expect(budgetRes.status).toBe(200);
+    const totalSpent = (budgetRes.body.groups ?? []).reduce(
+      (sum: number, g: { categories: Array<{ spent: number }> }) =>
+        sum + g.categories.reduce((s, c) => s + c.spent, 0),
+      0,
+    );
+    expect(totalSpent).toBe(0);
   });
 });
