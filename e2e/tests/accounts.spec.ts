@@ -157,6 +157,58 @@ test.describe('accounts', () => {
     await expect(page.getByText('Old Card')).toBeHidden();
   });
 
+  test('lists closed accounts on request, each opening its transactions', async ({ page, api }) => {
+    const keep = await api.createAccount('Keep Me', 100);
+    await open(page, '/accounts');
+    const main = page.getByRole('main');
+    await expect(main.getByText('Keep Me')).toBeVisible();
+    // Nothing to show while no account is closed
+    const toggle = main.getByRole('button', { name: /^Closed accounts/ });
+    await expect(toggle).toHaveCount(0);
+
+    const old = await api.createAccount('Old Card', -500, 'credit');
+    // Long ago: the period must not hide it
+    await api.createTransaction({
+      accountId: old.id,
+      date: '2020-06-15',
+      amount: -1_000,
+      payeeName: 'Old Bookshop',
+    });
+    await api.createTransaction({
+      accountId: keep.id,
+      date: isoDay(),
+      amount: -1_000,
+      payeeName: 'Coffee Corner',
+    });
+    await api.call('DELETE', `/accounts/${old.id}`);
+    await page.reload();
+
+    await expect(toggle).toHaveText(/Closed accounts \(1\)/);
+    await expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    await toggle.click();
+    const entry = main.getByRole('link', { name: /Old Card/ });
+    await expect(entry).toContainText(/Credit card/i);
+    await expect(entry).toContainText('Closed');
+    await entry.click();
+
+    await expect(page.getByRole('combobox', { name: 'Filter by account' })).toHaveValue(old.id);
+    await expect(page.getByRole('button', { name: 'Old Bookshop', exact: true })).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Coffee Corner', exact: true })).toHaveCount(0);
+  });
+
+  test('closed accounts are still listed when no account is open', async ({ page, api }) => {
+    const only = await api.createAccount('Only One', 100);
+    await api.call('DELETE', `/accounts/${only.id}`);
+    // Without open accounts the app starts on the welcome screen
+    await open(page, '/welcome');
+    await page.getByRole('button', { name: 'Skip for now and look around' }).click();
+    await expect(page).toHaveURL(/#\/dashboard$/);
+    await open(page, '/accounts');
+    await expect(page.getByText('Add the accounts you want to track')).toBeVisible();
+    await page.getByRole('button', { name: /^Closed accounts/ }).click();
+    await expect(page.getByRole('link', { name: /Only One/ })).toBeVisible();
+  });
+
   test('updating an investment value records the change', async ({ page, api }) => {
     await api.createAccount('Checking', 0);
     const brokerage = await api.createAccount('Brokerage', 1_000_000, 'investment');

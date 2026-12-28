@@ -10,7 +10,7 @@ export function useAccounts() {
   });
 }
 
-/** Closed accounts, for the transactions they leave behind (they aren't in `useAccounts`) */
+/** Closed accounts (they aren't in `useAccounts`): their names, for lists and their transactions */
 export function useClosedAccounts() {
   return useQuery({
     queryKey: ['accounts', 'closed'],
