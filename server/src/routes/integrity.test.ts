@@ -5,7 +5,7 @@ import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { db } from '../db/index.js';
-import { trades } from '../db/schema.js';
+import { categories, categoryGroups, trades } from '../db/schema.js';
 import { errorHandler } from '../middleware/security.js';
 import { accountsRouter } from './accounts.js';
 import { budgetRouter } from './budget.js';
@@ -374,43 +374,91 @@ describe('report ranges are validated', () => {
       type: 'checking',
       startingBalance: 100_000,
     });
-    const { body: catGroup } = await send('POST', '/budget/groups', { name: 'Test Group' }).catch(
-      () => ({ body: null }),
-    );
-    void catGroup;
-    const { body: tx } = await send('POST', '/transactions', {
+    db.insert(categoryGroups)
+      .values([
+        { id: 'cg-exp-trade', name: 'Test Expense Group', isIncome: 0, sortOrder: 100 },
+        { id: 'cg-inc-trade', name: 'Test Income Group', isIncome: 1, sortOrder: 101 },
+      ])
+      .onConflictDoNothing()
+      .run();
+    db.insert(categories)
+      .values([
+        { id: 'cat-exp-trade', groupId: 'cg-exp-trade', name: 'Test Expense', sortOrder: 0 },
+        { id: 'cat-inc-trade', groupId: 'cg-inc-trade', name: 'Test Income', sortOrder: 0 },
+      ])
+      .onConflictDoNothing()
+      .run();
+
+    // Control ordinary expense and ordinary income
+    await send('POST', '/transactions', {
+      accountId: acct.id,
+      date: '2026-05-10',
+      amount: -2_000,
+      categoryId: 'cat-exp-trade',
+    });
+    await send('POST', '/transactions', {
+      accountId: acct.id,
+      date: '2026-05-10',
+      amount: 10_000,
+      categoryId: 'cat-inc-trade',
+    });
+
+    // Trade-linked expense and trade-linked income (must be excluded from budget)
+    const { body: buyTx } = await send('POST', '/transactions', {
       accountId: acct.id,
       date: '2026-05-10',
       amount: -10_000,
+      categoryId: 'cat-exp-trade',
+    });
+    const { body: sellTx } = await send('POST', '/transactions', {
+      accountId: acct.id,
+      date: '2026-05-11',
+      amount: 50_000,
+      categoryId: 'cat-inc-trade',
     });
     db.insert(trades)
-      .values({
-        id: 'tr-guard-1',
-        transactionId: tx.id,
-        tradeType: 'buy',
-        symbol: 'VTI',
-        assetType: 'ETF',
-        quantity: '1',
-        price: 10_000,
-        fee: 0,
-      })
+      .values([
+        {
+          id: 'tr-guard-1',
+          transactionId: buyTx.id,
+          tradeType: 'buy',
+          symbol: 'VTI',
+          assetType: 'ETF',
+          quantity: '1',
+          price: 10_000,
+          fee: 0,
+        },
+        {
+          id: 'tr-guard-2',
+          transactionId: sellTx.id,
+          tradeType: 'sell',
+          symbol: 'VTI',
+          assetType: 'ETF',
+          quantity: '1',
+          price: 50_000,
+          fee: 0,
+        },
+      ])
       .run();
 
-    const splitRes = await send('PUT', `/transactions/${tx.id}/splits`, {
-      parts: [
-        { amount: -5_000, categoryId: null },
-        { amount: -5_000, categoryId: null },
+    const splitRes = await send('PUT', `/transactions/${buyTx.id}/splits`, {
+      splits: [
+        { amount: -5_000, categoryId: 'cat-exp-trade' },
+        { amount: -5_000, categoryId: 'cat-exp-trade' },
       ],
     });
     expect(splitRes.status).toBe(400);
+    expect(splitRes.body.error).toBe("A trade transaction can't be split");
 
     const budgetRes = await send('GET', '/budget/2026-05');
     expect(budgetRes.status).toBe(200);
-    const totalSpent = (budgetRes.body.groups ?? []).reduce(
-      (sum: number, g: { categories: Array<{ spent: number }> }) =>
-        sum + g.categories.reduce((s, c) => s + c.spent, 0),
-      0,
-    );
-    expect(totalSpent).toBe(0);
+    const group = (
+      budgetRes.body as Array<{ id: string; categories: Array<{ id: string; spent: number }> }>
+    ).find((g) => g.id === 'cg-exp-trade');
+    expect(group?.categories.find((c) => c.id === 'cat-exp-trade')?.spent).toBe(2_000);
+
+    const summaryRes = await send('GET', '/budget/2026-05/summary');
+    expect(summaryRes.status).toBe(200);
+    expect(summaryRes.body.income).toBe(10_000);
   });
 });
