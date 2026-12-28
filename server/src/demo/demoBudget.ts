@@ -1333,7 +1333,7 @@ export function buildDemoBudget(today: Date): DemoBudget {
         date,
         amount,
         payee: 'pinecone',
-        category: null,
+        category: 'interest',
         notes,
       });
     }
