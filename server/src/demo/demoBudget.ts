@@ -1339,6 +1339,16 @@ export function buildDemoBudget(today: Date): DemoBudget {
     }
   }
 
+  // Recent unlinked brokerage transaction (not reconciled, not adjustment) for testing "Link to stock trade"
+  add({
+    account: 'brokerage',
+    date: ymd(subDays(today, 5)),
+    amount: -28_540,
+    payee: 'pinecone',
+    category: null,
+    notes: 'Unlinked CSV buy: 1 VTI @ $285.40',
+  });
+
   for (const [symbol, price] of [
     ['VTI', 28_540],
     ['VXUS', 6_480],
