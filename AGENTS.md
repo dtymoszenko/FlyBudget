@@ -409,3 +409,14 @@ Use conventional commit prefixes:
 
 - **Asset Tracking**: Automatic valuations for property and vehicle accounts (values are updated by hand today).
 - **Goal Tracking**: Save targets per category (e.g., "save $X by date Y").
+
+---
+
+## Fork & Upstream PR Sync Strategy
+
+This fork tracks multi-PR features in `Features/` (a master feature plan plus one file per PR, e.g. `Features/investment-trading-plan.md` and `Features/pr-*.md`) so changes can be locked into this fork first and ported cleanly to upstream later:
+
+1. **Squash & merge into the fork first:** Merge each feature PR into `origin/main` using **Squash and merge**, then record the resulting squash commit SHA in the feature plan and the corresponding `Features/pr-*.md` file.
+2. **Track follow-up fixes:** Whenever a bugfix or tweak on `origin/main` belongs to one of those PRs, log its commit SHA under **Follow-up / Fix Commits** in that PR's `Features/pr-*.md` file.
+3. **Port sequentially to upstream:** When opening PRs against the original repo (`upstream/main`), always create a fresh branch from `upstream/main`, cherry-pick the recorded squash commit (plus any listed follow-up fix commits) in dependency order, and wait for each upstream PR to merge before opening the next dependent PR.
+4. **Keep `Features/` fork-only:** Never cherry-pick `Features/` tracking files onto upstream PR branches.

@@ -5,6 +5,7 @@ import type { AddressInfo } from 'net';
 import type { Server } from 'http';
 import { migrate } from 'drizzle-orm/better-sqlite3/migrator';
 import { db } from '../db/index.js';
+import { budgetSettings, tickerPrices, trades, transactions } from '../db/schema.js';
 import { errorHandler } from '../middleware/security.js';
 import { BACKUP_TABLES } from '../services/backupService.js';
 import { accountsRouter } from './accounts.js';
@@ -55,7 +56,7 @@ const backup = async () => {
 describe('backup and restore', () => {
   it('backs up every table', async () => {
     const data = await backup();
-    expect(data).toMatchObject({ format: 'flybudget-backup', version: 3 });
+    expect(data).toMatchObject({ format: 'flybudget-backup', version: 4 });
     for (const table of BACKUP_TABLES) expect(Array.isArray(data[table])).toBe(true);
   });
 
@@ -154,5 +155,61 @@ describe('backup and restore', () => {
     expect(res.status).toBe(200);
     const { body } = await send('GET', '/accounts');
     expect(body.map((a: { id: string }) => a.id)).toEqual(['old']);
+  });
+
+  it('round-trips v4 investment tables and restores v3 backups onto v4', async () => {
+    const v3Restore = await send('POST', '/export/restore', {
+      format: 'flybudget-backup',
+      version: 3,
+      exportedAt: '2026-01-01T00:00:00.000Z',
+      budgetSettings: [{ id: 'budget', currency: 'USD' }],
+      accounts: [{ id: 'a1', name: 'Brokerage', type: 'investment', startingBalance: 100_000 }],
+      transactions: [{ id: 't1', accountId: 'a1', date: '2026-01-10', amount: -50_000 }],
+    });
+    expect(v3Restore.status).toBe(200);
+
+    // Populate v4 tables & price settings
+    db.update(budgetSettings)
+      .set({
+        pricesEnabled: 1,
+        pricesUrl: 'https://prices.example.com/eod',
+        pricesLastFetchedAt: '2026-01-10T12:00:00.000Z',
+        pricesLastError: null,
+      })
+      .run();
+    db.insert(trades)
+      .values({
+        id: 'tr1',
+        transactionId: 't1',
+        tradeType: 'buy',
+        symbol: 'AAPL',
+        assetType: 'Stock',
+        quantity: '2',
+        price: 25_000,
+        fee: 0,
+      })
+      .run();
+    db.insert(tickerPrices)
+      .values({
+        id: 'api:2026-01-10:AAPL',
+        symbol: 'AAPL',
+        date: '2026-01-10',
+        price: 25_500,
+        currency: 'USD',
+        source: 'api',
+      })
+      .run();
+
+    const snap = await backup();
+    expect(snap.version).toBe(4);
+    expect(snap.trades).toHaveLength(1);
+    expect(snap.tickerPrices).toHaveLength(1);
+    expect(snap.budgetSettings[0]).toMatchObject({
+      pricesEnabled: 1,
+      pricesUrl: 'https://prices.example.com/eod',
+    });
+
+    expect((await send('POST', '/export/restore', snap)).status).toBe(200);
+    expect(await backup()).toEqual(snap);
   });
 });

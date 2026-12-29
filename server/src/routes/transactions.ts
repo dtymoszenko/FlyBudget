@@ -1,6 +1,6 @@
 import { Router, type Response } from 'express';
 import { db } from '../db/index.js';
-import { transactions, payees, accounts, categories } from '../db/schema.js';
+import { transactions, payees, accounts, categories, trades } from '../db/schema.js';
 import { eq, and, or, like, gte, lte, sql, isNull, isNotNull, inArray } from 'drizzle-orm';
 import { nanoid } from 'nanoid';
 import { z } from 'zod';
@@ -456,6 +456,21 @@ transactionsRouter.put('/:id/splits', (req, res) => {
     return res.status(400).json({ error: "A transfer can't be split" });
   if (existing.isAdjustment === 1)
     return res.status(400).json({ error: "A balance correction can't be split" });
+  const childIds = db
+    .select({ id: transactions.id })
+    .from(transactions)
+    .where(eq(transactions.parentTransactionId, existing.id))
+    .all()
+    .map((c) => c.id);
+  if (
+    db
+      .select({ id: trades.id })
+      .from(trades)
+      .where(inArray(trades.transactionId, [existing.id, ...childIds]))
+      .get()
+  ) {
+    return res.status(400).json({ error: "A trade transaction can't be split" });
+  }
   if (splits.length && splits.reduce((sum, s) => sum + s.amount, 0) !== existing.amount)
     return res.status(400).json({ error: 'Split amounts must equal transaction total' });
   if (

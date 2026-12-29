@@ -29,6 +29,8 @@ import type {
   payees,
   rules,
   schedules,
+  tickerPrices,
+  trades,
   transactions,
 } from '../db/schema.js';
 import {
@@ -62,6 +64,8 @@ export interface DemoBudget {
   payees: Row<typeof payees>[];
   schedules: Row<typeof schedules>[];
   transactions: Row<typeof transactions>[];
+  trades: Row<typeof trades>[];
+  tickerPrices: Row<typeof tickerPrices>[];
   /** Past occurrences to mark paid (linked to their transaction) or skipped */
   scheduleLinks: ScheduleLink[];
   budgetMonths: Row<typeof budgetMonths>[];
@@ -318,6 +322,8 @@ export function buildDemoBudget(today: Date): DemoBudget {
     payees: [],
     schedules: [],
     transactions: [],
+    trades: [],
+    tickerPrices: [],
     scheduleLinks: [],
     budgetMonths: [],
     rules: [],
@@ -1195,6 +1201,168 @@ export function buildDemoBudget(today: Date): DemoBudget {
         adjustment: true,
       });
   });
+
+  // ─── Brokerage trades & EOD prices ──────────────────────────────────────────
+  let tradeCount = 0;
+  const nextTradeId = () => `demo-trade-${String(++tradeCount).padStart(3, '0')}`;
+  const addTrade = (t: {
+    mi: number;
+    day: number;
+    tradeType: 'buy' | 'sell';
+    symbol: string;
+    assetType: string;
+    quantity: string;
+    price: number;
+    fee?: number;
+    amount: number;
+    notes: string;
+  }) => {
+    const date = dayIn(monthStarts[t.mi], t.day);
+    if (!date) return;
+    const transactionId = add({
+      account: 'brokerage',
+      date,
+      amount: t.amount,
+      payee: 'pinecone',
+      category: null,
+      notes: t.notes,
+    });
+    result.trades.push({
+      id: nextTradeId(),
+      transactionId,
+      tradeType: t.tradeType,
+      symbol: t.symbol,
+      assetType: t.assetType,
+      quantity: t.quantity,
+      price: t.price,
+      fee: t.fee ?? 0,
+    });
+  };
+
+  addTrade({
+    mi: 1,
+    day: 10,
+    tradeType: 'buy',
+    symbol: 'VTI',
+    assetType: 'ETF',
+    quantity: '10',
+    price: 25_000,
+    amount: -250_000,
+    notes: 'Buy 10 VTI @ $250.00',
+  });
+  addTrade({
+    mi: 3,
+    day: 14,
+    tradeType: 'buy',
+    symbol: 'VXUS',
+    assetType: 'ETF',
+    quantity: '20',
+    price: 6_000,
+    amount: -120_000,
+    notes: 'Buy 20 VXUS @ $60.00',
+  });
+  addTrade({
+    mi: 6,
+    day: 18,
+    tradeType: 'buy',
+    symbol: 'AAPL',
+    assetType: 'Stock',
+    quantity: '5',
+    price: 19_000,
+    fee: 495,
+    amount: -95_495,
+    notes: 'Buy 5 AAPL @ $190.00',
+  });
+  addTrade({
+    mi: 10,
+    day: 12,
+    tradeType: 'buy',
+    symbol: 'VTI',
+    assetType: 'ETF',
+    quantity: '4.5',
+    price: 26_800,
+    amount: -120_600,
+    notes: 'Buy 4.5 VTI @ $268.00',
+  });
+  addTrade({
+    mi: 14,
+    day: 20,
+    tradeType: 'sell',
+    symbol: 'AAPL',
+    assetType: 'Stock',
+    quantity: '2',
+    price: 22_500,
+    fee: 495,
+    amount: 44_505,
+    notes: 'Sell 2 AAPL @ $225.00',
+  });
+  // Past position bought and fully sold (0 shares remaining in current holdings)
+  addTrade({
+    mi: 2,
+    day: 15,
+    tradeType: 'buy',
+    symbol: 'MSFT',
+    assetType: 'Stock',
+    quantity: '4',
+    price: 41_000,
+    amount: -164_000,
+    notes: 'Buy 4 MSFT @ $410.00',
+  });
+  addTrade({
+    mi: 8,
+    day: 22,
+    tradeType: 'sell',
+    symbol: 'MSFT',
+    assetType: 'Stock',
+    quantity: '4',
+    price: 44_500,
+    amount: 178_000,
+    notes: 'Sell 4 MSFT @ $445.00',
+  });
+
+  // Dividends paid into brokerage cash
+  for (const [mi, day, amount, notes] of [
+    [5, 28, 4_850, 'Dividend: VTI'],
+    [11, 28, 5_420, 'Dividend: VTI'],
+    [15, 28, 3_180, 'Dividend: VXUS'],
+  ] as const) {
+    const date = dayIn(monthStarts[mi], day);
+    if (date) {
+      add({
+        account: 'brokerage',
+        date,
+        amount,
+        payee: 'pinecone',
+        category: 'interest',
+        notes,
+      });
+    }
+  }
+
+  // Recent unlinked brokerage transaction (not reconciled, not adjustment) for testing "Link to stock trade"
+  add({
+    account: 'brokerage',
+    date: ymd(subDays(today, 5)),
+    amount: -28_540,
+    payee: 'pinecone',
+    category: null,
+    notes: 'Unlinked CSV buy: 1 VTI @ $285.40',
+  });
+
+  for (const [symbol, price] of [
+    ['VTI', 28_540],
+    ['VXUS', 6_480],
+    ['AAPL', 23_250],
+  ] as const) {
+    result.tickerPrices.push({
+      id: `api:${todayStr}:${symbol}`,
+      symbol,
+      date: todayStr,
+      price,
+      currency: BUDGET_CURRENCY,
+      source: 'api',
+    });
+  }
 
   // ─── The budget: what they planned for each category, month by month ───────
   // Fixed bills get exactly their amount; everything else gets its typical monthly
