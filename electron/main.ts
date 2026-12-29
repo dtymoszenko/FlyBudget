@@ -10,7 +10,30 @@ import path from 'path';
 // a window.
 
 const IS_DEV = process.env.ELECTRON_DEV === 'true';
-const PORT = 58342;
+
+function isValidPort(port: number): boolean {
+  // Reject port 80 because HTTP clients normalize Host to omit :80, which desktop hostGuard rejects.
+  return Number.isInteger(port) && port > 0 && port < 65536 && port !== 80;
+}
+
+function resolvePort(): number {
+  if (process.env.EXPRESS_PORT) {
+    const envPort = Number(process.env.EXPRESS_PORT);
+    if (isValidPort(envPort)) return envPort;
+  }
+  try {
+    // Packaged: electron/dist/main.js -> ../../package.json; dev: electron/main.ts -> ../package.json
+    const rel = IS_DEV ? '../package.json' : '../../package.json';
+    const pkg = require(path.join(__dirname, rel)) as { flybudgetPort?: unknown };
+    const pkgPort = Number(pkg.flybudgetPort);
+    if (isValidPort(pkgPort)) return pkgPort;
+  } catch {
+    /* fallback to default */
+  }
+  return 58342;
+}
+
+const PORT = resolvePort();
 
 // Per-launch secret for the embedded API (see server/src/middleware/security.ts).
 // Only this app's window gets it, as an HttpOnly cookie, so other programs or
