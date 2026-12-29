@@ -196,6 +196,25 @@ test.describe('accounts', () => {
     await expect(page.getByRole('button', { name: 'Coffee Corner', exact: true })).toHaveCount(0);
   });
 
+  test('says when the closed accounts could not be loaded, and tries again', async ({
+    page,
+    api,
+  }) => {
+    await api.createAccount('Keep Me', 100);
+    const old = await api.createAccount('Old Card', -500, 'credit');
+    await api.call('DELETE', `/accounts/${old.id}`);
+    const closedList = '**/api/accounts?closed=true';
+    await page.route(closedList, (route) => route.fulfill({ status: 500, json: {} }));
+    await open(page, '/accounts');
+    const main = page.getByRole('main');
+    await expect(main.getByText("Couldn't load your closed accounts.")).toBeVisible();
+
+    await page.unroute(closedList);
+    await main.getByRole('button', { name: 'Try again' }).click();
+    await expect(main.getByRole('button', { name: 'Closed accounts (1)' })).toBeVisible();
+    await expect(main.getByText("Couldn't load your closed accounts.")).toHaveCount(0);
+  });
+
   test('closed accounts are still listed when no account is open', async ({ page, api }) => {
     const only = await api.createAccount('Only One', 100);
     await api.call('DELETE', `/accounts/${only.id}`);

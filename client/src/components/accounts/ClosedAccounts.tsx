@@ -4,6 +4,7 @@ import { ChevronDown, ChevronRight } from 'lucide-react';
 import { useClosedAccounts } from '../../hooks/useAccounts';
 import { accountTypeLabel } from '../../utils/accountTypes';
 import { formatDay } from '../../utils/dates';
+import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
 import { AccountIcon } from './AccountIcon';
 
@@ -12,13 +13,31 @@ import { AccountIcon } from './AccountIcon';
  * They have no register of their own: each opens its transactions on All Transactions.
  */
 export function ClosedAccounts() {
-  const { data } = useClosedAccounts();
+  const { data, isError, isFetching, refetch } = useClosedAccounts();
   const [expanded, setExpanded] = useState(false);
   // Most recently closed first
   const accounts = useMemo(
     () => [...(data ?? [])].sort((a, b) => (b.closedAt ?? '').localeCompare(a.closedAt ?? '')),
     [data],
   );
+  // Not the same as having none
+  if (isError && !data) {
+    return (
+      <Card padding="none">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5">
+          <p className="text-sm text-text-secondary">Couldn't load your closed accounts.</p>
+          <Button
+            variant="secondary"
+            size="sm"
+            disabled={isFetching}
+            onClick={() => void refetch()}
+          >
+            Try again
+          </Button>
+        </div>
+      </Card>
+    );
+  }
   if (accounts.length === 0) return null;
 
   return (

@@ -82,13 +82,23 @@ export function TransactionTable({
   accountFilter = null,
   onAccountFilterChange,
 }: Props) {
+  const { data: closedAccounts = [] } = useClosedAccounts();
+  const showsClosedAccount = !!accountFilter && closedAccounts.some((a) => a.id === accountFilter);
   const [filters, setFilters] = useState<FilterState>(() => ({
     ...DEFAULT_FILTERS,
     datePreset:
-      categoryId || categoryIds?.length || categoryGroupId || accountFilter
+      categoryId || categoryIds?.length || categoryGroupId || showsClosedAccount
         ? 'all'
         : DEFAULT_FILTERS.datePreset,
   }));
+  // After a reload the closed accounts load later than the first render: then a closed account
+  // still opens on All Time, unless a period was picked meanwhile
+  const periodPicked = useRef(false);
+  useEffect(() => {
+    if (showsClosedAccount && !periodPicked.current) {
+      setFilters((f) => ({ ...f, datePreset: 'all' }));
+    }
+  }, [showsClosedAccount]);
   const [showAdd, setShowAdd] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
@@ -160,7 +170,6 @@ export function TransactionTable({
   const { data: groups = [] } = useCategories();
   const { data: payees = [] } = usePayees();
   const { data: accounts = [] } = useAccounts();
-  const { data: closedAccounts = [] } = useClosedAccounts();
 
   const newTx = useAddTransaction();
   const startAdd = () => {
@@ -429,6 +438,7 @@ export function TransactionTable({
         state={filters}
         onChange={(f) => {
           if (month && onClearMonth) onClearMonth();
+          if (f.datePreset !== filters.datePreset) periodPicked.current = true;
           setFilters(f);
         }}
         categoryName={filters.categoryId ? categoryMap.get(filters.categoryId)?.name : undefined}

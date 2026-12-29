@@ -442,6 +442,11 @@ test.describe('account register', () => {
     await filter.selectOption(checking.id);
     await expect(payee('A-Mart')).toBeVisible();
     await expect(payee('A-Mart 2020')).toHaveCount(0);
+    // The same after a reload
+    await page.reload();
+    await expect(filter).toHaveValue(checking.id);
+    await expect(payee('A-Mart')).toBeVisible();
+    await expect(payee('A-Mart 2020')).toHaveCount(0);
     await filter.selectOption({ label: 'Old Bank (closed)' });
     await expect(payee('C-Cafe')).toBeVisible();
     await expect(payee('A-Mart 2020')).toHaveCount(0);
