@@ -1,5 +1,5 @@
 import { timingSafeEqual } from 'crypto';
-import type { ErrorRequestHandler, RequestHandler } from 'express';
+import type { ErrorRequestHandler, Request, RequestHandler } from 'express';
 import helmet from 'helmet';
 import { rateLimit } from 'express-rate-limit';
 import { allowedHosts, serverMode, trustProxy } from '../config.js';
@@ -64,12 +64,26 @@ export const hostGuard: RequestHandler = (req, res, next) => {
 };
 
 /**
+ * Server mode: opening the app's page from somewhere else, such as a link on another
+ * site or an Android home-screen shortcut (which Chrome sends as a cross-site
+ * navigation). Only page loads outside the API qualify: they get the client's files,
+ * and every API call the page then makes is still checked. The session cookie is
+ * SameSite=Strict, so a navigation from another site carries no login either.
+ */
+const isPageNavigation = (req: Request) =>
+  serverMode &&
+  req.method === 'GET' &&
+  req.headers['sec-fetch-mode'] === 'navigate' &&
+  !/^\/api(\/|$)/i.test(req.path);
+
+/**
  * Rejects requests made by other websites. CORS only stops them from reading
  * responses; browsers still send "simple" cross-site requests (e.g. a form POST),
  * which could trigger actions like running rules or auto-creating transactions.
  */
 export const originGuard: RequestHandler = (req, res, next) => {
   if (isBankCallback(req)) return next();
+  if (isPageNavigation(req)) return next();
   const origin = req.headers.origin;
   const site = req.headers['sec-fetch-site'];
   const allowedOrigins = [...DEV_CLIENT_ORIGINS, ...selfOrigins(req.socket.localPort ?? 0)];
