@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, expect, it } from 'vitest';
+import fc from 'fast-check';
 import express from 'express';
 import type { AddressInfo } from 'net';
 import type { Server } from 'http';
@@ -100,4 +101,58 @@ it('leaves closed accounts out of net worth, and counts them again when reopened
   const open = await send('GET', '/accounts');
   expect(open.map((a: { id: string }) => a.id)).toContain(account.id);
   expect(await netWorth()).toBe(before + 25_000);
+});
+
+it('lists closed accounts on their own, so their transactions can still name them (property-based)', async () => {
+  type Listed = { id: string; name: string; type: string; closedAt: string | null };
+  const list = async (path: string) =>
+    new Map<string, Listed>((await send('GET', path)).map((a: Listed) => [a.id, a]));
+
+  await fc.assert(
+    fc.asyncProperty(
+      fc.array(
+        fc.record({
+          name: fc.stringMatching(/^[A-Za-z]{1,20}$/),
+          type: fc.constantFrom('checking', 'savings', 'credit', 'cash', 'investment'),
+          closed: fc.boolean(),
+        }),
+        { minLength: 1, maxLength: 6 },
+      ),
+      async (generated) => {
+        const created: ((typeof generated)[number] & { id: string })[] = [];
+        for (const g of generated) {
+          const account = await send('POST', '/accounts', { name: g.name, type: g.type });
+          created.push({ ...g, id: account.id });
+        }
+        for (const c of created.filter((c) => c.closed)) {
+          await fetch(`${base}/accounts/${c.id}`, { method: 'DELETE' });
+        }
+
+        // Each account is in exactly one list, with its name and type
+        const open = await list('/accounts');
+        const closed = await list('/accounts?closed=true');
+        for (const c of created) {
+          expect(open.has(c.id)).toBe(!c.closed);
+          expect(closed.has(c.id)).toBe(c.closed);
+          const entry = (c.closed ? closed : open).get(c.id)!;
+          expect(entry).toMatchObject({ name: c.name, type: c.type });
+          expect(entry.closedAt === null).toBe(!c.closed);
+          // Closed ones carry only what naming their transactions needs
+          if (c.closed) expect(entry).not.toHaveProperty('balance');
+        }
+
+        // Reopened, they're all open accounts again
+        for (const c of created.filter((c) => c.closed)) {
+          await send('PUT', `/accounts/${c.id}`, { closedAt: null });
+        }
+        const reopened = await list('/accounts');
+        const stillClosed = await list('/accounts?closed=true');
+        for (const c of created) {
+          expect(reopened.has(c.id)).toBe(true);
+          expect(stillClosed.has(c.id)).toBe(false);
+        }
+      },
+    ),
+    { numRuns: 20 },
+  );
 });

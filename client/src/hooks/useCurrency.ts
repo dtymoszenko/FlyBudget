@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as currencyApi from '../api/currency';
-import { useAccounts } from './useAccounts';
+import { useAccounts, useClosedAccounts } from './useAccounts';
 import { useCurrencyStore } from '../store/currencyStore';
 import type { CurrencySettings } from '../types';
 
@@ -111,10 +111,15 @@ export function useConverted(
   });
 }
 
-/** Each account's currency (null = the budget's, while it has none), from the cached accounts */
+/**
+ * Each account's currency (null = the budget's, while it has none), from the cached accounts.
+ * Closed accounts too, since their transactions are still listed.
+ */
 export function useAccountCurrency(): (accountId: string | null | undefined) => string | null {
   const { data: accounts } = useAccounts();
+  const { data: closed } = useClosedAccounts();
   const budget = useBudgetCurrency();
-  return (accountId) =>
-    (accountId ? accounts?.find((a) => a.id === accountId)?.currency : null) ?? budget;
+  const find = (id: string) =>
+    accounts?.find((a) => a.id === id) ?? closed?.find((a) => a.id === id);
+  return (accountId) => (accountId ? find(accountId)?.currency : null) ?? budget;
 }

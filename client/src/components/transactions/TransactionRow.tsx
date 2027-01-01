@@ -25,6 +25,8 @@ interface Props {
   accountName?: string;
   accountType?: string;
   accountLogo?: string | null;
+  /** The account is closed: it has no page to go to */
+  accountClosed?: boolean;
   showAccountCol?: boolean;
   isSelected?: boolean;
   /** Ticked for group actions; the checkbox shows only when `onCheck` is given */
@@ -48,6 +50,7 @@ export function TransactionRow({
   accountName,
   accountType,
   accountLogo,
+  accountClosed,
   showAccountCol,
   isSelected,
   isChecked,
@@ -266,16 +269,18 @@ export function TransactionRow({
               <AccountIcon name={accountName} type={accountType} logo={accountLogo} size="sm" />
               <span className="text-sm text-text-secondary truncate">{accountName || '—'}</span>
             </div>
-            <button
-              className={`${arrowBase} group-hover/acct:opacity-100`}
-              onClick={(e) => {
-                e.stopPropagation();
-                navigate(`/accounts/${tx.accountId}`);
-              }}
-              title={`Go to ${accountName}`}
-            >
-              <ArrowRight size={12} />
-            </button>
+            {accountName && !accountClosed && (
+              <button
+                className={`${arrowBase} group-hover/acct:opacity-100`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  navigate(`/accounts/${tx.accountId}`);
+                }}
+                title={`Go to ${accountName}`}
+              >
+                <ArrowRight size={12} />
+              </button>
+            )}
           </div>
         )}
 

@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useAccounts, useBalancesAgo } from '../hooks/useAccounts';
 import { AddAccountModal } from '../components/accounts/AddAccountModal';
+import { ClosedAccounts } from '../components/accounts/ClosedAccounts';
 import { AssetLiabilitySummary } from '../components/accounts/AssetLiabilitySummary';
 import { Button, ButtonLink } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
@@ -245,23 +246,28 @@ export default function AccountsPage() {
       </div>
 
       {accounts.length === 0 ? (
-        <div className="flex-1 flex items-center justify-center overflow-y-auto">
-          <EmptyState
-            icon={<Landmark size={26} />}
-            title="Add the accounts you want to track"
-            description="Checking, savings, credit cards, loans, investments or your home: each account keeps its own balance and transactions, and together they make up your net worth."
-            learnMoreHref={docsUrl('accounts')}
-            actions={
-              <>
-                <Button onClick={() => setAddOpen(true)}>
-                  <Plus size={14} /> Add your first account
-                </Button>
-                <ButtonLink variant="secondary" to="/settings?tab=connections">
-                  <Link2 size={14} /> Connect a bank
-                </ButtonLink>
-              </>
-            }
-          />
+        <div className="flex-1 flex flex-col overflow-y-auto">
+          <div className="flex-1 flex items-center justify-center">
+            <EmptyState
+              icon={<Landmark size={26} />}
+              title="Add the accounts you want to track"
+              description="Checking, savings, credit cards, loans, investments or your home: each account keeps its own balance and transactions, and together they make up your net worth."
+              learnMoreHref={docsUrl('accounts')}
+              actions={
+                <>
+                  <Button onClick={() => setAddOpen(true)}>
+                    <Plus size={14} /> Add your first account
+                  </Button>
+                  <ButtonLink variant="secondary" to="/settings?tab=connections">
+                    <Link2 size={14} /> Connect a bank
+                  </ButtonLink>
+                </>
+              }
+            />
+          </div>
+          <div className="px-6 pb-6">
+            <ClosedAccounts />
+          </div>
         </div>
       ) : (
         <div className="flex-1 overflow-y-auto">
@@ -285,6 +291,7 @@ export default function AccountsPage() {
                 balancesAgo={balancesAgo}
               />
             ))}
+            <ClosedAccounts />
           </div>
         </div>
       )}

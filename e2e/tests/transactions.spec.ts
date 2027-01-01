@@ -403,6 +403,66 @@ test.describe('account register', () => {
     await expect(page.getByRole('button', { name: 'B-Bank', exact: true })).toBeVisible();
     await expect(page.getByRole('button', { name: 'Go to Rainy Day Savings' })).toBeVisible();
   });
+
+  test("a closed account's transactions still show its name", async ({ page, api }) => {
+    await setup(api);
+    const old = await api.createAccount('Old Bank');
+    await api.createTransaction({
+      accountId: old.id,
+      date: isoDay(),
+      amount: -1,
+      payeeName: 'C-Cafe',
+    });
+    await api.call('DELETE', `/accounts/${old.id}`);
+    await open(page, '/transactions');
+    await expect(row(page, 'C-Cafe')).toContainText('Old Bank (closed)');
+    // It has no page to go to
+    await expect(row(page, 'C-Cafe').getByRole('button', { name: /^Go to/ })).toHaveCount(0);
+  });
+
+  test('all transactions can be narrowed to one account, open or closed', async ({ page, api }) => {
+    const { checking } = await setup(api);
+    const old = await api.createAccount('Old Bank');
+    for (const [accountId, date, payeeName] of [
+      [checking.id, isoDay(), 'A-Mart'],
+      [checking.id, '2020-06-15', 'A-Mart 2020'],
+      [old.id, '2020-06-15', 'C-Cafe'],
+    ]) {
+      await api.createTransaction({ accountId, date, amount: -1_000, payeeName });
+    }
+    await api.call('DELETE', `/accounts/${old.id}`);
+
+    await open(page, '/transactions');
+    const filter = page.getByRole('combobox', { name: 'Filter by account' });
+    const payee = (name: string) => page.getByRole('button', { name, exact: true });
+    await expect(filter).toHaveValue('');
+    await expect(payee('A-Mart')).toBeVisible();
+
+    // An open account keeps the period; a closed one shows all of its history
+    await filter.selectOption(checking.id);
+    await expect(payee('A-Mart')).toBeVisible();
+    await expect(payee('A-Mart 2020')).toHaveCount(0);
+    // The same after a reload
+    await page.reload();
+    await expect(filter).toHaveValue(checking.id);
+    await expect(payee('A-Mart')).toBeVisible();
+    await expect(payee('A-Mart 2020')).toHaveCount(0);
+    await filter.selectOption({ label: 'Old Bank (closed)' });
+    await expect(payee('C-Cafe')).toBeVisible();
+    await expect(payee('A-Mart 2020')).toHaveCount(0);
+    await expect(page.getByText('1 transactions')).toBeVisible();
+
+    // Kept over a reload
+    await page.reload();
+    await expect(filter).toHaveValue(old.id);
+    await expect(payee('C-Cafe')).toBeVisible();
+
+    // Nothing matches: "Clear filters" takes the account off too
+    await page.getByPlaceholder('Search payee or notes…').fill('nothing like this');
+    await page.getByRole('button', { name: 'Clear filters' }).click();
+    await expect(filter).toHaveValue('');
+    await expect(page.getByText('3 transactions')).toBeVisible();
+  });
 });
 
 test('the Add transaction dialog makes transfers too', async ({ page, api }) => {

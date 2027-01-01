@@ -17,7 +17,7 @@ import {
 } from '../../utils/selection';
 import { useCategories } from '../../hooks/useCategories';
 import { usePayees } from '../../hooks/usePayees';
-import { useAccounts } from '../../hooks/useAccounts';
+import { useAccounts, useClosedAccounts } from '../../hooks/useAccounts';
 import { TransactionFilters, DEFAULT_FILTERS, filtersToParams } from './TransactionFilters';
 import { TransactionFormRow } from './TransactionFormRow';
 import { TransactionRow } from './TransactionRow';
@@ -61,6 +61,10 @@ interface Props {
   overlayDetail?: boolean;
   /** All Transactions: opens the add-transaction dialog from the empty state */
   onAddTransaction?: () => void;
+  /** All Transactions: the one account to show, closed ones too (null = all of them) */
+  accountFilter?: string | null;
+  /** Shows the account picker; the page keeps the choice (in its address) */
+  onAccountFilterChange?: (accountId: string | null) => void;
 }
 
 export function TransactionTable({
@@ -75,12 +79,26 @@ export function TransactionTable({
   onClearMonth,
   overlayDetail,
   onAddTransaction,
+  accountFilter = null,
+  onAccountFilterChange,
 }: Props) {
+  const { data: closedAccounts = [] } = useClosedAccounts();
+  const showsClosedAccount = !!accountFilter && closedAccounts.some((a) => a.id === accountFilter);
   const [filters, setFilters] = useState<FilterState>(() => ({
     ...DEFAULT_FILTERS,
     datePreset:
-      categoryId || categoryIds?.length || categoryGroupId ? 'all' : DEFAULT_FILTERS.datePreset,
+      categoryId || categoryIds?.length || categoryGroupId || showsClosedAccount
+        ? 'all'
+        : DEFAULT_FILTERS.datePreset,
   }));
+  // After a reload the closed accounts load later than the first render: then a closed account
+  // still opens on All Time, unless a period was picked meanwhile
+  const periodPicked = useRef(false);
+  useEffect(() => {
+    if (showsClosedAccount && !periodPicked.current) {
+      setFilters((f) => ({ ...f, datePreset: 'all' }));
+    }
+  }, [showsClosedAccount]);
   const [showAdd, setShowAdd] = useState(false);
   const [detailId, setDetailId] = useState<string | null>(null);
   const [showImport, setShowImport] = useState(false);
@@ -104,9 +122,11 @@ export function TransactionTable({
   const queryClient = useQueryClient();
 
   const showAccountCol = !accountId;
+  // Whose transactions are listed: this register's account, or the one picked in the filters
+  const listedAccountId = accountId ?? accountFilter ?? undefined;
 
   const params = useMemo(() => {
-    const base = filtersToParams(filters, accountId);
+    const base = filtersToParams(filters, listedAccountId);
     if (categoryIds?.length) base.categoryIds = categoryIds;
     else if (categoryId && !base.categoryId) base.categoryId = categoryId;
     if (categoryGroupId) base.categoryGroupId = categoryGroupId;
@@ -125,7 +145,7 @@ export function TransactionTable({
     return base;
   }, [
     filters,
-    accountId,
+    listedAccountId,
     categoryId,
     categoryIds,
     categoryGroupId,
@@ -144,7 +164,9 @@ export function TransactionTable({
   );
   const isFirstRun = !scoped && anyTransactions.length === 0;
   const filtersChanged =
-    filters.search !== DEFAULT_FILTERS.search || filters.categoryId !== DEFAULT_FILTERS.categoryId;
+    filters.search !== DEFAULT_FILTERS.search ||
+    filters.categoryId !== DEFAULT_FILTERS.categoryId ||
+    !!accountFilter;
   const { data: groups = [] } = useCategories();
   const { data: payees = [] } = usePayees();
   const { data: accounts = [] } = useAccounts();
@@ -171,9 +193,21 @@ export function TransactionTable({
   // Offered as "Transfer: name" when categorizing a transaction
   const transferAccounts = useMemo(() => accounts.filter((a) => !a.closedAt), [accounts]);
 
+  // Closed accounts too: their transactions stay, and still say which account they came from
   const accountInfoMap = useMemo(
-    () => new Map(accounts.map((a) => [a.id, { name: a.name, type: a.type, logo: a.logo }])),
-    [accounts],
+    () =>
+      new Map(
+        [...closedAccounts, ...accounts].map((a) => [
+          a.id,
+          {
+            name: a.closedAt ? `${a.name} (closed)` : a.name,
+            type: a.type,
+            logo: a.logo,
+            closed: !!a.closedAt,
+          },
+        ]),
+      ),
+    [accounts, closedAccounts],
   );
 
   const selectedTx = useMemo(
@@ -404,11 +438,21 @@ export function TransactionTable({
         state={filters}
         onChange={(f) => {
           if (month && onClearMonth) onClearMonth();
+          if (f.datePreset !== filters.datePreset) periodPicked.current = true;
           setFilters(f);
         }}
         categoryName={filters.categoryId ? categoryMap.get(filters.categoryId)?.name : undefined}
         externalMonth={month}
         externalRange={from && to ? `${formatDay(from)} – ${formatDay(to)}` : undefined}
+        accountId={accountFilter}
+        onAccountChange={
+          onAccountFilterChange &&
+          ((id, closed) => {
+            onAccountFilterChange(id);
+            // A closed account rarely has anything this month: don't open on an empty list
+            if (closed) setFilters((f) => ({ ...f, datePreset: 'all' }));
+          })
+        }
       />
       <div className="px-4 py-2 border-b border-border-light bg-surface flex flex-wrap gap-2 justify-between items-center">
         <div className="flex items-center gap-3 min-w-0">
@@ -506,12 +550,12 @@ export function TransactionTable({
           {!categoryId && !categoryIds?.length && !categoryGroupId && !month && (
             <>
               <WaitingTransactions
-                accountId={accountId}
+                accountId={listedAccountId}
                 categoryName={(id) => categoryMap.get(id)?.name}
                 accountName={(id) => accountInfoMap.get(id)?.name}
               />
               <TransferSuggestions
-                accountId={accountId}
+                accountId={listedAccountId}
                 accountName={(id) => accountInfoMap.get(id)?.name}
               />
             </>
@@ -581,7 +625,10 @@ export function TransactionTable({
                     <Button
                       variant="secondary"
                       size="sm"
-                      onClick={() => setFilters({ ...DEFAULT_FILTERS, datePreset: 'all' })}
+                      onClick={() => {
+                        setFilters({ ...DEFAULT_FILTERS, datePreset: 'all' });
+                        if (accountFilter) onAccountFilterChange?.(null);
+                      }}
                     >
                       {filtersChanged ? 'Clear filters' : 'Show all dates'}
                     </Button>
@@ -645,6 +692,7 @@ export function TransactionTable({
                         accountLogo={
                           showAccountCol ? accountInfoMap.get(tx.accountId)?.logo : undefined
                         }
+                        accountClosed={accountInfoMap.get(tx.accountId)?.closed}
                         showAccountCol={showAccountCol}
                         isSelected={detailId === tx.id}
                         isChecked={selection.has(tx.id)}

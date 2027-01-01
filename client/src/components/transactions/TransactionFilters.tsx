@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { format, startOfMonth, endOfMonth, subMonths, startOfYear } from 'date-fns';
 import { Search, X } from 'lucide-react';
 import type { TransactionQueryParams } from '../../types';
+import { AccountFilterSelect } from './AccountFilterSelect';
 
 export type DatePreset = 'this-month' | 'last-3' | 'this-year' | 'all';
 
@@ -64,6 +65,9 @@ interface Props {
   categoryName?: string;
   externalMonth?: string;
   externalRange?: string;
+  /** The account picked (null = all). The picker shows only when `onAccountChange` is given */
+  accountId?: string | null;
+  onAccountChange?: (accountId: string | null, closed: boolean) => void;
 }
 
 export function TransactionFilters({
@@ -72,6 +76,8 @@ export function TransactionFilters({
   categoryName,
   externalMonth,
   externalRange,
+  accountId = null,
+  onAccountChange,
 }: Props) {
   const [rawSearch, setRawSearch] = useState(state.search);
 
@@ -108,6 +114,8 @@ export function TransactionFilters({
           </button>
         )}
       </div>
+
+      {onAccountChange && <AccountFilterSelect value={accountId} onChange={onAccountChange} />}
 
       {state.categoryId && (
         <div className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium bg-brand-50 text-brand-700 rounded-full border border-brand-200">
