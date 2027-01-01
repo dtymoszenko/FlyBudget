@@ -106,6 +106,10 @@ everything the bank has; the same check applies. A new account gets everything t
 - **The bank account's currency.** A new account gets the bank account's currency (see
   [Currencies](./currencies)). Transactions the bank lists in another currency than the bank
   account itself are left out, and the sync says how many.
+  A bank that gives no currency for an account, or `XXX` (ISO's "no currency", which Boursorama
+  sends for every account), leaves it unknown: the sync then doesn't compare transaction
+  currencies and imports them, and the account uses your budget's currency. Make sure that is the
+  one your bank account is in.
 - Transactions a bank sends without a date or a readable amount are left out and counted, never
   guessed.
 
